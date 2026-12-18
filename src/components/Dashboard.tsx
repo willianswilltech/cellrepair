@@ -29,7 +29,8 @@ import {
   History,
   ShoppingCart,
   PieChart as PieChartIcon,
-  X
+  X,
+  Edit2
 } from 'lucide-react';
 import { supabase } from '../supabase';
 import { formatCurrency, getPaymentMethodLabel } from '../utils/format';
@@ -38,7 +39,15 @@ import { format, eachDayOfInterval, eachMonthOfInterval, differenceInDays, start
 
 const COLORS = ['#f97316', '#fb923c', '#fdba74', '#fed7aa', '#ffedd5', '#ea580c', '#c2410c', '#9a3412'];
 
-export default function Dashboard({ user, isActive = true }: { user: any, isActive?: boolean }) {
+export default function Dashboard({
+  user,
+  isActive = true,
+  onEditLowStockItem,
+}: {
+  user: any;
+  isActive?: boolean;
+  onEditLowStockItem?: (item: any) => void;
+}) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dateRange, setDateRange] = useState({
@@ -600,16 +609,27 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
           </div>
           <div className="space-y-4 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
             {stats.lowStockItems.map((item: any) => (
-              <div key={item.id} className="flex items-center justify-between p-4 bg-red-50 rounded-2xl border border-red-100">
-                <div>
-                  <p className="font-bold text-gray-900">{item.name}</p>
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onEditLowStockItem?.(item)}
+                title="Clique para editar no Estoque"
+                className="w-full text-left flex items-center justify-between p-4 bg-red-50 hover:bg-red-100/80 rounded-2xl border border-red-100 hover:border-red-300 transition-all cursor-pointer group"
+              >
+                <div className="min-w-0 pr-3">
+                  <p className="font-bold text-gray-900 group-hover:text-red-900 truncate">{item.name}</p>
                   <p className="text-[10px] text-red-600 font-black uppercase">{item.category}</p>
                 </div>
-                <div className="text-right">
-                  <p className="text-xl font-black text-red-600">{item.stock}</p>
-                  <p className="text-[10px] text-gray-400 font-bold uppercase">Unid.</p>
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="text-right">
+                    <p className="text-xl font-black text-red-600">{item.stock}</p>
+                    <p className="text-[10px] text-gray-400 font-bold uppercase">Unid.</p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-white/80 text-red-500 group-hover:bg-red-600 group-hover:text-white transition-colors">
+                    <Edit2 className="w-4 h-4" />
+                  </div>
                 </div>
-              </div>
+              </button>
             ))}
             {stats.lowStockItems.length === 0 && (
               <div className="text-center py-12">

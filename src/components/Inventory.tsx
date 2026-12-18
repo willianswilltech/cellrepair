@@ -19,7 +19,17 @@ import { jsPDF } from 'jspdf';
 import 'jspdf-autotable';
 import JsBarcode from 'jsbarcode';
 
-export default function Inventory({ user, isActive = true }: { user: any, isActive?: boolean }) {
+export default function Inventory({
+  user,
+  isActive = true,
+  productToEdit,
+  onClearProductToEdit,
+}: {
+  user: any;
+  isActive?: boolean;
+  productToEdit?: any;
+  onClearProductToEdit?: () => void;
+}) {
   const [isLoading, setIsLoading] = useState(true);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -119,6 +129,35 @@ export default function Inventory({ user, isActive = true }: { user: any, isActi
       fetchCategories();
     }
   }, [isActive]);
+
+  const openEditProductModal = (product: any) => {
+    const latest = products.find((p) => p.id === product.id) || product;
+    const normalized = {
+      ...latest,
+      categoryId: latest.categoryId || latest.category_id || '',
+    };
+    setEditingProduct(normalized);
+    setError(null);
+    setFormData({
+      name: normalized.name || '',
+      description: normalized.description || '',
+      price: normalized.price || 0,
+      cost: normalized.cost || 0,
+      stock: normalized.stock || 0,
+      category: normalized.category || '',
+      categoryId: normalized.categoryId || '',
+      barcode: normalized.barcode || '',
+      purchasePaymentMethod: 'cash',
+    });
+    setIsModalOpen(true);
+  };
+
+  useEffect(() => {
+    if (productToEdit && isActive) {
+      openEditProductModal(productToEdit);
+      onClearProductToEdit?.();
+    }
+  }, [productToEdit, isActive]);
 
   useEffect(() => {
     if (isScanning) {
@@ -903,22 +942,9 @@ export default function Inventory({ user, isActive = true }: { user: any, isActi
                         </button>
                       )}
                       <button 
-                        onClick={() => {
-                          setEditingProduct(product);
-                          setFormData({
-                            name: product.name || '',
-                            description: product.description || '',
-                            price: product.price || 0,
-                            cost: product.cost || 0,
-                            stock: product.stock || 0,
-                            category: product.category || '',
-                            categoryId: product.categoryId || '',
-                            barcode: product.barcode || '',
-                            purchasePaymentMethod: 'cash'
-                          });
-                          setIsModalOpen(true);
-                        }}
+                        onClick={() => openEditProductModal(product)}
                         className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-all"
+                        title="Editar Produto"
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>

@@ -41,6 +41,7 @@ export default function App() {
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'inventory' | 'orders' | 'pos' | 'sales' | 'profile' | 'cashier' | 'customers' | 'categories' | 'suppliers' | 'expenses' | 'technicians'>('dashboard');
+  const [productToEditFromDashboard, setProductToEditFromDashboard] = useState<any>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [configError, setConfigError] = useState(false);
   
@@ -426,10 +427,22 @@ export default function App() {
       <main className="flex-1 overflow-hidden p-4 lg:p-8">
         <div className="w-full h-full">
           <div className={cn(activeTab !== 'dashboard' && "hidden")}>
-            <Dashboard user={user} isActive={activeTab === 'dashboard'} />
+            <Dashboard
+              user={user}
+              isActive={activeTab === 'dashboard'}
+              onEditLowStockItem={(product) => {
+                setProductToEditFromDashboard(product);
+                setActiveTab('inventory');
+              }}
+            />
           </div>
           <div className={cn(activeTab !== 'inventory' && "hidden")}>
-            <Inventory user={user} isActive={activeTab === 'inventory'} />
+            <Inventory
+              user={user}
+              isActive={activeTab === 'inventory'}
+              productToEdit={productToEditFromDashboard}
+              onClearProductToEdit={() => setProductToEditFromDashboard(null)}
+            />
           </div>
           <div className={cn(activeTab !== 'orders' && "hidden")}>
             <ServiceOrders user={user} isActive={activeTab === 'orders'} />
