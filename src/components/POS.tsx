@@ -245,7 +245,7 @@ export default function POS({ user, onNavigate, isActive }: { user: any, onNavig
   const filteredProducts = React.useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
     const list = products.filter(p => {
-      const matchesCategory = !selectedCategory || p.category === selectedCategory;
+      const matchesCategory = term !== '' || !selectedCategory || p.category === selectedCategory;
       const matchesStock = !onlyInStock || (Number(p.stock) || 0) > 0;
       const matchesSearch =
         !term ||
@@ -388,7 +388,13 @@ export default function POS({ user, onNavigate, isActive }: { user: any, onNavig
                 ref={searchInputRef} type="text" placeholder="Buscar por nome, código ou categoria..." 
                 className="w-full pl-12 pr-10 py-4 bg-white/80 border-2 border-transparent focus:border-orange-500 rounded-2xl shadow-sm outline-none transition-all text-gray-700 font-medium placeholder-gray-400 focus:bg-white"
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearchTerm(val);
+                  if (val.trim() !== '' && selectedCategory !== null) {
+                    setSelectedCategory(null);
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && searchTerm.trim()) {
                     const exactMatch = products.find(p => p.barcode === searchTerm.trim() || p.name.toLowerCase() === searchTerm.trim().toLowerCase());
@@ -433,7 +439,7 @@ export default function POS({ user, onNavigate, isActive }: { user: any, onNavig
           {/* Categories */}
           <div className="flex flex-wrap gap-2 pb-2">
             <button
-              onClick={() => setSelectedCategory(null)}
+              onClick={() => { setSelectedCategory(null); setSearchTerm(''); }}
               className={`px-5 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition-all shadow-sm flex items-center gap-2 ${
                 selectedCategory === null 
                   ? 'bg-gray-900 text-white shadow-gray-900/20' 
@@ -444,7 +450,7 @@ export default function POS({ user, onNavigate, isActive }: { user: any, onNavig
             </button>
             {categories.map((cat) => (
               <button
-                key={cat.id} onClick={() => setSelectedCategory(cat.name)}
+                key={cat.id} onClick={() => { setSelectedCategory(cat.name); setSearchTerm(''); }}
                 className={`px-5 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition-all shadow-sm ${
                   selectedCategory === cat.name 
                     ? 'bg-gray-900 text-white shadow-gray-900/20' 
