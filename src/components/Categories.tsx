@@ -18,6 +18,7 @@ export default function Categories({ user }: { user: any }) {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [categoryToDelete, setCategoryToDelete] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [sortBy, setSortBy] = useState<'name_asc' | 'name_desc'>('name_asc');
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   
   const [formData, setFormData] = useState({
@@ -140,13 +141,17 @@ export default function Categories({ user }: { user: any }) {
     }
   };
 
-  const filteredCategories = categories.filter(c => {
-    const matches = c.name.toLowerCase().includes(searchTerm.toLowerCase());
-    if (searchTerm && matches) {
-      console.log(`Categories.tsx: Categoria "${c.name}" corresponde à busca "${searchTerm}"`);
-    }
-    return matches;
-  });
+  const filteredCategories = React.useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const list = categories.filter(c =>
+      !term ||
+      c.name.toLowerCase().includes(term) ||
+      (c.description && c.description.toLowerCase().includes(term))
+    );
+    return [...list].sort((a, b) =>
+      sortBy === 'name_desc' ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)
+    );
+  }, [categories, searchTerm, sortBy]);
 
   if (isLoading && categories.length === 0) {
     return (
@@ -188,17 +193,34 @@ export default function Categories({ user }: { user: any }) {
       </header>
 
       <div className="bg-white rounded-2xl shadow-sm border border-orange-100 overflow-hidden max-w-2xl">
-        <div className="p-4 border-b border-orange-50">
-          <div className="relative">
+        <div className="p-4 border-b border-orange-50 flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
             <input 
               type="text" 
-              placeholder="Buscar categoria..." 
-              className="w-full pl-10 pr-4 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
+              placeholder="Buscar por nome ou descrição..." 
+              className="w-full pl-10 pr-10 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+          >
+            <option value="name_asc">Ordem: A–Z</option>
+            <option value="name_desc">Ordem: Z–A</option>
+          </select>
         </div>
 
         <div className="overflow-x-auto">

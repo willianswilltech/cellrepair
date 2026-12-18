@@ -13,10 +13,12 @@ import {
   Repeat,
   CreditCard,
   Banknote,
-  QrCode
+  QrCode,
+  Filter
 } from 'lucide-react';
 import { supabase } from '../supabase';
-import { formatCurrency, formatDate, formatCurrencyInput, parseCurrencyInput } from '../utils/format';
+import { formatCurrency, formatDateOnly, formatCurrencyInput, parseCurrencyInput } from '../utils/format';
+import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns';
 
 interface Expense {
   id: string;
@@ -39,6 +41,17 @@ export default function Expenses({ user, isActive = true }: { user: any, isActiv
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [activeSession, setActiveSession] = useState<any>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'paid' | 'overdue'>('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [recurringFilter, setRecurringFilter] = useState<'all' | 'recurring' | 'one_time'>('all');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'cash' | 'pix' | 'debit_card' | 'credit_card'>('all');
+  const [periodFilter, setPeriodFilter] = useState<'all' | 'today' | 'week' | 'month' | 'custom'>('all');
+  const [dateRange, setDateRange] = useState({
+    start: format(startOfMonth(new Date()), 'yyyy-MM-dd'),
+    end: format(endOfMonth(new Date()), 'yyyy-MM-dd')
+  });
+  const [sortBy, setSortBy] = useState<'due_desc' | 'due_asc' | 'amount_desc' | 'amount_asc'>('due_desc');
   const [isSaving, setIsSaving] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -342,7 +355,8 @@ export default function Expenses({ user, isActive = true }: { user: any, isActiv
           status: newStatus,
           paid_at: newStatus === 'paid' ? new Date().toISOString() : null
         })
-        .eq('id', expense.id);
+        .eq('id', expense.id)
+        .eq('user_id', user.id);
 
       if (error) throw error;
       fetchExpenses();
@@ -370,7 +384,8 @@ export default function Expenses({ user, isActive = true }: { user: any, isActiv
       const { error } = await supabase
         .from('expenses')
         .delete()
-        .eq('id', expense.id);
+        .eq('id', expense.id)
+        .eq('user_id', user.id);
 
       if (error) throw error;
       fetchExpenses();
@@ -379,16 +394,95 @@ export default function Expenses({ user, isActive = true }: { user: any, isActiv
     }
   };
 
-  const filteredExpenses = expenses.filter(e => 
-    e.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    e.category.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const todayStr = format(new Date(), 'yyyy-MM-dd');
+  const allCategories = Array.from(new Set([...categories, ...expenses.map(e => e.category).filter(Boolean)]));
 
-  const totalPending = expenses
+  const activeFiltersCount = [
+    statusFilter !== 'all',
+    categoryFilter !== 'all',
+    recurringFilter !== 'all',
+    paymentFilter !== 'all',
+    periodFilter !== 'all',
+    sortBy !== 'due_desc',
+  ].filter(Boolean).length;
+
+  const resetFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+    setCategoryFilter('all');
+    setRecurringFilter('all');
+    setPaymentFilter('all');
+    setPeriodFilter('all');
+    setSortBy('due_desc');
+  };
+
+  const filteredExpenses = React.useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const now = new Date();
+    let rangeStart = '';
+    let rangeEnd = '';
+
+    if (periodFilter === 'today') {
+      rangeStart = todayStr;
+      rangeEnd = todayStr;
+    } else if (periodFilter === 'week') {
+      rangeStart = format(startOfWeek(now, { weekStartsOn: 0 }), 'yyyy-MM-dd');
+      rangeEnd = format(endOfWeek(now, { weekStartsOn: 0 }), 'yyyy-MM-dd');
+    } else if (periodFilter === 'month') {
+      rangeStart = format(startOfMonth(now), 'yyyy-MM-dd');
+      rangeEnd = format(endOfMonth(now), 'yyyy-MM-dd');
+    } else if (periodFilter === 'custom') {
+      rangeStart = dateRange.start;
+      rangeEnd = dateRange.end;
+    }
+
+    const list = expenses.filter((e) => {
+      const matchesSearch =
+        !term ||
+        e.description.toLowerCase().includes(term) ||
+        e.category.toLowerCase().includes(term);
+
+      const isOverdue = e.status === 'pending' && e.due_date < todayStr;
+      const matchesStatus =
+        statusFilter === 'all' ||
+        (statusFilter === 'overdue' ? isOverdue : e.status === statusFilter);
+
+      const matchesCategory = categoryFilter === 'all' || e.category === categoryFilter;
+
+      const matchesRecurring =
+        recurringFilter === 'all' ||
+        (recurringFilter === 'recurring' && e.is_recurring) ||
+        (recurringFilter === 'one_time' && !e.is_recurring);
+
+      const matchesPayment = paymentFilter === 'all' || e.payment_method === paymentFilter;
+
+      const matchesPeriod =
+        periodFilter === 'all' ||
+        (!rangeStart || e.due_date >= rangeStart) && (!rangeEnd || e.due_date <= rangeEnd);
+
+      return matchesSearch && matchesStatus && matchesCategory && matchesRecurring && matchesPayment && matchesPeriod;
+    });
+
+    return [...list].sort((a, b) => {
+      switch (sortBy) {
+        case 'due_asc':
+          return a.due_date.localeCompare(b.due_date);
+        case 'amount_desc':
+          return b.amount - a.amount;
+        case 'amount_asc':
+          return a.amount - b.amount;
+        case 'due_desc':
+        default:
+          return b.due_date.localeCompare(a.due_date);
+      }
+    });
+  }, [expenses, searchTerm, statusFilter, categoryFilter, recurringFilter, paymentFilter, periodFilter, dateRange, sortBy, todayStr]);
+
+  const totalPending = filteredExpenses
     .filter(e => e.status === 'pending')
     .reduce((acc, curr) => acc + curr.amount, 0);
 
-  const totalPaid = expenses
+  const totalPaid = filteredExpenses
     .filter(e => e.status === 'paid')
     .reduce((acc, curr) => acc + curr.amount, 0);
 
@@ -439,17 +533,167 @@ export default function Expenses({ user, isActive = true }: { user: any, isActiv
       </div>
 
       <div className="bg-white rounded-3xl border border-orange-100 shadow-sm overflow-hidden">
-        <div className="p-6 border-b border-orange-100">
-          <div className="relative max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input 
-              type="text" 
-              placeholder="Buscar despesa..." 
-              className="w-full pl-10 pr-4 py-3 bg-orange-50/20 border border-orange-100 rounded-2xl focus:ring-2 focus:ring-orange-500 outline-none"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
+        <div className="p-6 border-b border-orange-100 space-y-4">
+          <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
+              <input 
+                type="text" 
+                placeholder="Buscar despesa por descrição ou categoria..." 
+                className="w-full pl-10 pr-10 py-3 bg-orange-50/20 border border-orange-100 rounded-2xl focus:ring-2 focus:ring-orange-500 outline-none"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowFilters(!showFilters)}
+                className={`flex items-center gap-2 px-4 py-3 rounded-2xl font-bold text-sm border transition-all ${
+                  showFilters || activeFiltersCount > 0
+                    ? 'bg-orange-100 text-orange-700 border-orange-200'
+                    : 'bg-white text-gray-600 border-orange-100 hover:bg-orange-50'
+                }`}
+              >
+                <Filter className="w-4 h-4" />
+                Filtros
+                {activeFiltersCount > 0 && (
+                  <span className="bg-orange-600 text-white text-xs font-bold px-2 py-0.5 rounded-full">
+                    {activeFiltersCount}
+                  </span>
+                )}
+              </button>
+              {(activeFiltersCount > 0 || searchTerm) && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="px-3 py-3 text-xs font-bold text-gray-500 hover:text-orange-600 hover:bg-orange-50 rounded-2xl"
+                >
+                  Limpar
+                </button>
+              )}
+            </div>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { id: 'all', label: `Todas (${expenses.length})` },
+              { id: 'pending', label: `Pendentes (${expenses.filter(e => e.status === 'pending').length})` },
+              { id: 'overdue', label: `Vencidas (${expenses.filter(e => e.status === 'pending' && e.due_date < todayStr).length})` },
+              { id: 'paid', label: `Pagas (${expenses.filter(e => e.status === 'paid').length})` },
+            ].map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setStatusFilter(chip.id as any)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  statusFilter === chip.id
+                    ? 'bg-orange-600 text-white shadow-sm'
+                    : 'bg-orange-50 text-gray-600 hover:bg-orange-100'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          {showFilters && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-3 border-t border-orange-50">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Categoria</label>
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="all">Todas</option>
+                  {allCategories.map(cat => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Recorrência</label>
+                <select
+                  value={recurringFilter}
+                  onChange={(e) => setRecurringFilter(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="all">Todas</option>
+                  <option value="recurring">Recorrentes</option>
+                  <option value="one_time">Únicas</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Pagamento</label>
+                <select
+                  value={paymentFilter}
+                  onChange={(e) => setPaymentFilter(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="all">Todos</option>
+                  <option value="cash">Dinheiro</option>
+                  <option value="pix">PIX</option>
+                  <option value="debit_card">Débito</option>
+                  <option value="credit_card">Crédito</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Vencimento</label>
+                <select
+                  value={periodFilter}
+                  onChange={(e) => setPeriodFilter(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="all">Qualquer data</option>
+                  <option value="today">Hoje</option>
+                  <option value="week">Esta semana</option>
+                  <option value="month">Este mês</option>
+                  <option value="custom">Personalizado</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Ordenar por</label>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="due_desc">Vencimento (mais recente)</option>
+                  <option value="due_asc">Vencimento (mais próximo)</option>
+                  <option value="amount_desc">Maior valor</option>
+                  <option value="amount_asc">Menor valor</option>
+                </select>
+              </div>
+              {periodFilter === 'custom' && (
+                <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center gap-3 pt-2">
+                  <span className="text-xs font-bold text-gray-500 uppercase">De:</span>
+                  <input
+                    type="date"
+                    value={dateRange.start}
+                    onChange={(e) => setDateRange(prev => ({ ...prev, start: e.target.value }))}
+                    className="px-3 py-1.5 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none"
+                  />
+                  <span className="text-xs font-bold text-gray-500 uppercase">Até:</span>
+                  <input
+                    type="date"
+                    value={dateRange.end}
+                    onChange={(e) => setDateRange(prev => ({ ...prev, end: e.target.value }))}
+                    className="px-3 py-1.5 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none"
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -491,7 +735,7 @@ export default function Expenses({ user, isActive = true }: { user: any, isActiv
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="flex items-center gap-2 text-sm text-gray-600">
                         <Calendar className="w-4 h-4" />
-                        {formatDate(expense.due_date)}
+                        {formatDateOnly(expense.due_date)}
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">

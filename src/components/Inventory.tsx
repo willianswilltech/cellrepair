@@ -27,6 +27,13 @@ export default function Inventory({ user, isActive = true }: { user: any, isActi
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [productToDelete, setProductToDelete] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [stockFilter, setStockFilter] = useState<'all' | 'in_stock' | 'low' | 'out'>('all');
+  const [barcodeFilter, setBarcodeFilter] = useState<'all' | 'with' | 'without'>('all');
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+  const [sortBy, setSortBy] = useState<'name_asc' | 'name_desc' | 'stock_asc' | 'stock_desc' | 'price_asc' | 'price_desc' | 'margin_desc'>('name_asc');
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [isAddingCategory, setIsAddingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -435,12 +442,80 @@ export default function Inventory({ user, isActive = true }: { user: any, isActi
     }
   };
 
+  const activeFiltersCount = [
+    categoryFilter !== 'all',
+    stockFilter !== 'all',
+    barcodeFilter !== 'all',
+    minPrice !== '',
+    maxPrice !== '',
+    sortBy !== 'name_asc',
+  ].filter(Boolean).length;
+
+  const resetFilters = () => {
+    setSearchTerm('');
+    setCategoryFilter('all');
+    setStockFilter('all');
+    setBarcodeFilter('all');
+    setMinPrice('');
+    setMaxPrice('');
+    setSortBy('name_asc');
+  };
+
   const filteredProducts = React.useMemo(() => {
-    return products.filter(p => 
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.category.toLowerCase().includes(searchTerm.toLowerCase())
-    );
-  }, [products, searchTerm]);
+    const term = searchTerm.trim().toLowerCase();
+    const min = minPrice !== '' ? Number(minPrice.replace(',', '.')) : null;
+    const max = maxPrice !== '' ? Number(maxPrice.replace(',', '.')) : null;
+
+    const list = products.filter(p => {
+      const matchesSearch =
+        !term ||
+        (p.name && p.name.toLowerCase().includes(term)) ||
+        (p.category && p.category.toLowerCase().includes(term)) ||
+        (p.description && p.description.toLowerCase().includes(term)) ||
+        (p.barcode && p.barcode.toLowerCase().includes(term));
+
+      const matchesCategory = categoryFilter === 'all' || p.category === categoryFilter;
+
+      const stock = Number(p.stock) || 0;
+      const matchesStock =
+        stockFilter === 'all' ||
+        (stockFilter === 'in_stock' && stock > 5) ||
+        (stockFilter === 'low' && stock > 0 && stock <= 5) ||
+        (stockFilter === 'out' && stock <= 0);
+
+      const hasBarcode = Boolean(p.barcode && String(p.barcode).trim() !== '');
+      const matchesBarcode =
+        barcodeFilter === 'all' ||
+        (barcodeFilter === 'with' && hasBarcode) ||
+        (barcodeFilter === 'without' && !hasBarcode);
+
+      const price = Number(p.price) || 0;
+      const matchesMin = min === null || isNaN(min) || price >= min;
+      const matchesMax = max === null || isNaN(max) || price <= max;
+
+      return matchesSearch && matchesCategory && matchesStock && matchesBarcode && matchesMin && matchesMax;
+    });
+
+    return [...list].sort((a, b) => {
+      switch (sortBy) {
+        case 'name_desc':
+          return (b.name || '').localeCompare(a.name || '');
+        case 'stock_asc':
+          return (Number(a.stock) || 0) - (Number(b.stock) || 0);
+        case 'stock_desc':
+          return (Number(b.stock) || 0) - (Number(a.stock) || 0);
+        case 'price_asc':
+          return (Number(a.price) || 0) - (Number(b.price) || 0);
+        case 'price_desc':
+          return (Number(b.price) || 0) - (Number(a.price) || 0);
+        case 'margin_desc':
+          return ((Number(b.price) || 0) - (Number(b.cost) || 0)) - ((Number(a.price) || 0) - (Number(a.cost) || 0));
+        case 'name_asc':
+        default:
+          return (a.name || '').localeCompare(b.name || '');
+      }
+    });
+  }, [products, searchTerm, categoryFilter, stockFilter, barcodeFilter, minPrice, maxPrice, sortBy]);
 
   const exportToPDF = () => {
     const doc = new jsPDF();
@@ -627,21 +702,152 @@ export default function Inventory({ user, isActive = true }: { user: any, isActi
       </header>
 
       <div className="bg-white rounded-2xl shadow-sm border border-orange-100 overflow-hidden">
-        <div className="p-4 border-b border-orange-50 flex flex-col md:flex-row gap-4">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input 
-              type="text" 
-              placeholder="Buscar por nome ou categoria..." 
-              className="w-full pl-10 pr-4 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
+        <div className="p-4 border-b border-orange-50 space-y-4">
+          <div className="flex flex-col md:flex-row gap-4">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
+              <input 
+                type="text" 
+                placeholder="Buscar por nome, categoria, descrição ou código de barras..." 
+                className="w-full pl-10 pr-10 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  title="Limpar busca"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowFilters(!showFilters)}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl font-semibold transition-all border ${
+                  showFilters || activeFiltersCount > 0
+                    ? 'bg-orange-100 text-orange-700 border-orange-200'
+                    : 'text-gray-600 hover:bg-orange-50 border-gray-200'
+                }`}
+              >
+                <Filter className="w-5 h-5" />
+                Filtros
+                {activeFiltersCount > 0 && (
+                  <span className="bg-orange-600 text-white text-xs font-bold px-2 py-0.5 rounded-full">
+                    {activeFiltersCount}
+                  </span>
+                )}
+              </button>
+              {(activeFiltersCount > 0 || searchTerm) && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="px-3 py-2 text-xs font-bold text-gray-500 hover:text-orange-600 hover:bg-orange-50 rounded-xl transition-all"
+                >
+                  Limpar
+                </button>
+              )}
+            </div>
           </div>
-          <button className="flex items-center gap-2 px-4 py-2 text-gray-600 hover:bg-orange-50 rounded-xl transition-all">
-            <Filter className="w-5 h-5" />
-            Filtros
-          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { id: 'all', label: `Todos (${products.length})` },
+              { id: 'in_stock', label: `Em estoque (${products.filter(p => (Number(p.stock) || 0) > 5).length})` },
+              { id: 'low', label: `Crítico ≤ 5 (${products.filter(p => (Number(p.stock) || 0) > 0 && (Number(p.stock) || 0) <= 5).length})` },
+              { id: 'out', label: `Zerado (${products.filter(p => (Number(p.stock) || 0) <= 0).length})` },
+            ].map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setStockFilter(chip.id as any)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  stockFilter === chip.id
+                    ? 'bg-orange-600 text-white shadow-sm'
+                    : 'bg-orange-50 text-gray-600 hover:bg-orange-100'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+            <span className="ml-auto text-xs font-semibold text-gray-400">
+              Exibindo {filteredProducts.length} de {products.length} produtos
+            </span>
+          </div>
+
+          {showFilters && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-3 border-t border-orange-50">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Categoria</label>
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="all">Todas as categorias</option>
+                  {categories.map((cat) => (
+                    <option key={cat.id || cat.name} value={cat.name}>{cat.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Código de Barras</label>
+                <select
+                  value={barcodeFilter}
+                  onChange={(e) => setBarcodeFilter(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="all">Todos</option>
+                  <option value="with">Com código</option>
+                  <option value="without">Sem código</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Preço Mínimo (R$)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="0,00"
+                  value={minPrice}
+                  onChange={(e) => setMinPrice(e.target.value)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Preço Máximo (R$)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="Sem limite"
+                  value={maxPrice}
+                  onChange={(e) => setMaxPrice(e.target.value)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Ordenar por</label>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="name_asc">Nome (A–Z)</option>
+                  <option value="name_desc">Nome (Z–A)</option>
+                  <option value="stock_asc">Menor estoque</option>
+                  <option value="stock_desc">Maior estoque</option>
+                  <option value="price_asc">Menor preço</option>
+                  <option value="price_desc">Maior preço</option>
+                  <option value="margin_desc">Maior margem (R$)</option>
+                </select>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="overflow-x-auto">

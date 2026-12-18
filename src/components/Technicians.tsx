@@ -7,7 +7,7 @@ import {
   Phone, 
   Percent, 
   X,
-  Briefcase
+  Edit2
 } from 'lucide-react';
 import { supabase } from '../supabase';
 
@@ -23,7 +23,9 @@ export default function Technicians({ user }: { user: any }) {
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingTech, setEditingTech] = useState<Technician | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [sortBy, setSortBy] = useState<'name_asc' | 'commission_desc' | 'commission_asc'>('name_asc');
   const [isSaving, setIsSaving] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -58,17 +60,31 @@ export default function Technicians({ user }: { user: any }) {
     e.preventDefault();
     setIsSaving(true);
     try {
-      const { error } = await supabase
-        .from('technicians')
-        .insert([{
-          ...formData,
-          commission_percentage: parseFloat(formData.commission_percentage),
-          user_id: user.id
-        }]);
+      const payload = {
+        name: formData.name,
+        phone: formData.phone,
+        commission_percentage: parseFloat(formData.commission_percentage) || 0,
+      };
 
-      if (error) throw error;
+      if (editingTech) {
+        const { error } = await supabase
+          .from('technicians')
+          .update(payload)
+          .eq('id', editingTech.id)
+          .eq('user_id', user.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase
+          .from('technicians')
+          .insert([{
+            ...payload,
+            user_id: user.id
+          }]);
+        if (error) throw error;
+      }
       
       setIsModalOpen(false);
+      setEditingTech(null);
       setFormData({
         name: '',
         phone: '',
@@ -88,7 +104,8 @@ export default function Technicians({ user }: { user: any }) {
       const { error } = await supabase
         .from('technicians')
         .delete()
-        .eq('id', id);
+        .eq('id', id)
+        .eq('user_id', user.id);
 
       if (error) throw error;
       fetchTechnicians();
@@ -97,9 +114,19 @@ export default function Technicians({ user }: { user: any }) {
     }
   };
 
-  const filteredTechnicians = technicians.filter(t => 
-    t.name.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredTechnicians = React.useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const list = technicians.filter(t =>
+      !term ||
+      t.name.toLowerCase().includes(term) ||
+      (t.phone && t.phone.toLowerCase().includes(term))
+    );
+    return [...list].sort((a, b) => {
+      if (sortBy === 'commission_desc') return (b.commission_percentage || 0) - (a.commission_percentage || 0);
+      if (sortBy === 'commission_asc') return (a.commission_percentage || 0) - (b.commission_percentage || 0);
+      return a.name.localeCompare(b.name);
+    });
+  }, [technicians, searchTerm, sortBy]);
 
   return (
     <div className="space-y-6">
@@ -109,7 +136,11 @@ export default function Technicians({ user }: { user: any }) {
           <p className="text-gray-500 font-medium">Cadastre sua equipe e gerencie comissões.</p>
         </div>
         <button 
-          onClick={() => setIsModalOpen(true)}
+          onClick={() => {
+            setEditingTech(null);
+            setFormData({ name: '', phone: '', commission_percentage: '10' });
+            setIsModalOpen(true);
+          }}
           className="bg-orange-600 text-white px-6 py-3 rounded-2xl font-bold flex items-center gap-2 hover:bg-orange-700 transition-all shadow-lg shadow-orange-200"
         >
           <Plus className="w-5 h-5" />
@@ -118,17 +149,35 @@ export default function Technicians({ user }: { user: any }) {
       </div>
 
       <div className="bg-white rounded-3xl border border-orange-100 shadow-sm overflow-hidden">
-        <div className="p-6 border-b border-orange-100">
-          <div className="relative max-w-md">
+        <div className="p-6 border-b border-orange-100 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+          <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
             <input 
               type="text" 
-              placeholder="Buscar técnico..." 
-              className="w-full pl-10 pr-4 py-3 bg-orange-50/20 border border-orange-100 rounded-2xl focus:ring-2 focus:ring-orange-500 outline-none"
+              placeholder="Buscar técnico por nome ou telefone..." 
+              className="w-full pl-10 pr-10 py-3 bg-orange-50/20 border border-orange-100 rounded-2xl focus:ring-2 focus:ring-orange-500 outline-none"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="px-4 py-3 bg-orange-50/40 border border-orange-100 rounded-2xl text-sm font-semibold text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+          >
+            <option value="name_asc">Ordem: Nome (A–Z)</option>
+            <option value="commission_desc">Maior comissão</option>
+            <option value="commission_asc">Menor comissão</option>
+          </select>
         </div>
 
         <div className="overflow-x-auto">
@@ -176,10 +225,26 @@ export default function Technicians({ user }: { user: any }) {
                         {tech.commission_percentage}%
                       </span>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right">
+                    <td className="px-6 py-4 whitespace-nowrap text-right space-x-1">
+                      <button 
+                        onClick={() => {
+                          setEditingTech(tech);
+                          setFormData({
+                            name: tech.name || '',
+                            phone: tech.phone || '',
+                            commission_percentage: String(tech.commission_percentage ?? 10)
+                          });
+                          setIsModalOpen(true);
+                        }}
+                        className="p-2 text-blue-600 hover:bg-blue-50 rounded-xl transition-all"
+                        title="Editar Técnico"
+                      >
+                        <Edit2 className="w-5 h-5" />
+                      </button>
                       <button 
                         onClick={() => deleteTechnician(tech.id)}
                         className="p-2 text-red-600 hover:bg-red-50 rounded-xl transition-all"
+                        title="Excluir Técnico"
                       >
                         <Trash2 className="w-5 h-5" />
                       </button>
@@ -196,8 +261,8 @@ export default function Technicians({ user }: { user: any }) {
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
           <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl p-8 space-y-6">
             <div className="flex justify-between items-center">
-              <h3 className="text-2xl font-black text-gray-900">Novo Técnico</h3>
-              <button onClick={() => setIsModalOpen(false)} className="p-2 hover:bg-gray-100 rounded-full transition-all">
+              <h3 className="text-2xl font-black text-gray-900">{editingTech ? 'Editar Técnico' : 'Novo Técnico'}</h3>
+              <button onClick={() => { setIsModalOpen(false); setEditingTech(null); }} className="p-2 hover:bg-gray-100 rounded-full transition-all">
                 <X className="w-6 h-6 text-gray-400" />
               </button>
             </div>
@@ -242,7 +307,7 @@ export default function Technicians({ user }: { user: any }) {
                 disabled={isSaving}
                 className="w-full bg-orange-600 text-white font-black py-4 rounded-2xl hover:bg-orange-700 transition-all shadow-lg shadow-orange-200 disabled:opacity-50"
               >
-                {isSaving ? 'Salvando...' : 'Cadastrar Técnico'}
+                {isSaving ? 'Salvando...' : (editingTech ? 'Salvar Alterações' : 'Cadastrar Técnico')}
               </button>
             </form>
           </div>

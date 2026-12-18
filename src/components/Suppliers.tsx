@@ -21,6 +21,8 @@ export default function Suppliers({ user }: { user: any }) {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [sortBy, setSortBy] = useState<'name_asc' | 'name_desc'>('name_asc');
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [supplierToDelete, setSupplierToDelete] = useState<string | null>(null);
@@ -128,11 +130,27 @@ export default function Suppliers({ user }: { user: any }) {
     }
   };
 
-  const filteredSuppliers = suppliers.filter(s => 
-    s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (s.contactName && s.contactName.toLowerCase().includes(searchTerm.toLowerCase())) ||
-    (s.category && s.category.toLowerCase().includes(searchTerm.toLowerCase()))
-  );
+  const supplierCategories = Array.from(new Set(suppliers.map(s => s.category).filter(Boolean)));
+
+  const filteredSuppliers = React.useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const list = suppliers.filter(s => {
+      const matchesSearch =
+        !term ||
+        s.name.toLowerCase().includes(term) ||
+        (s.contactName && s.contactName.toLowerCase().includes(term)) ||
+        (s.category && s.category.toLowerCase().includes(term)) ||
+        (s.phone && s.phone.toLowerCase().includes(term)) ||
+        (s.email && s.email.toLowerCase().includes(term));
+
+      const matchesCategory = categoryFilter === 'all' || (s.category || 'Geral') === categoryFilter;
+      return matchesSearch && matchesCategory;
+    });
+
+    return [...list].sort((a, b) =>
+      sortBy === 'name_desc' ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)
+    );
+  }, [suppliers, searchTerm, categoryFilter, sortBy]);
 
   if (isLoading) {
     return (
@@ -163,17 +181,44 @@ export default function Suppliers({ user }: { user: any }) {
       </header>
 
       <div className="bg-white rounded-2xl shadow-sm border border-orange-100 overflow-hidden">
-        <div className="p-4 border-b border-orange-50">
-          <div className="relative max-w-md">
+        <div className="p-4 border-b border-orange-50 flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+          <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
             <input 
               type="text" 
-              placeholder="Buscar por nome, contato ou categoria..." 
-              className="w-full pl-10 pr-4 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
+              placeholder="Buscar por nome, contato, telefone, e-mail ou categoria..." 
+              className="w-full pl-10 pr-10 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+          >
+            <option value="all">Todas categorias</option>
+            {supplierCategories.map((cat) => (
+              <option key={cat} value={cat}>{cat}</option>
+            ))}
+          </select>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+          >
+            <option value="name_asc">Ordem: A–Z</option>
+            <option value="name_desc">Ordem: Z–A</option>
+          </select>
         </div>
 
         <div className="overflow-x-auto">

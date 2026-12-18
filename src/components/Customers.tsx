@@ -41,6 +41,9 @@ export default function Customers({ user }: { user: any }) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [profileFilter, setProfileFilter] = useState<'all' | 'with_doc' | 'with_address' | 'incomplete'>('all');
+  const [sortBy, setSortBy] = useState<'name_asc' | 'name_desc' | 'recent'>('name_asc');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<'all' | 'pending' | 'in-progress' | 'completed' | 'delivered' | 'cancelled'>('all');
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -197,11 +200,35 @@ export default function Customers({ user }: { user: any }) {
     }
   };
 
-  const filteredCustomers = customers.filter(c => 
-    c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    c.phone.includes(searchTerm) ||
-    (c.email && c.email.toLowerCase().includes(searchTerm.toLowerCase()))
-  );
+  const filteredCustomers = React.useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const list = customers.filter(c => {
+      const matchesSearch =
+        !term ||
+        (c.name && c.name.toLowerCase().includes(term)) ||
+        (c.phone && c.phone.toLowerCase().includes(term)) ||
+        (c.email && c.email.toLowerCase().includes(term)) ||
+        (c.document && c.document.toLowerCase().includes(term)) ||
+        (c.address && c.address.toLowerCase().includes(term)) ||
+        (c.cep && c.cep.toLowerCase().includes(term));
+
+      const hasDoc = Boolean(c.document && c.document.trim() !== '');
+      const hasAddress = Boolean(c.address && c.address.trim() !== '');
+      const matchesProfile =
+        profileFilter === 'all' ||
+        (profileFilter === 'with_doc' && hasDoc) ||
+        (profileFilter === 'with_address' && hasAddress) ||
+        (profileFilter === 'incomplete' && (!c.phone || !hasDoc || !hasAddress));
+
+      return matchesSearch && matchesProfile;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name_desc') return (b.name || '').localeCompare(a.name || '');
+      if (sortBy === 'recent') return new Date(b.created_at || b.createdAt || 0).getTime() - new Date(a.created_at || a.createdAt || 0).getTime();
+      return (a.name || '').localeCompare(b.name || '');
+    });
+  }, [customers, searchTerm, profileFilter, sortBy]);
 
   const exportToPDF = () => {
     const doc = new jsPDF();
@@ -278,16 +305,57 @@ export default function Customers({ user }: { user: any }) {
       </header>
 
       <div className="bg-white rounded-2xl shadow-sm border border-orange-100 overflow-hidden">
-        <div className="p-4 border-b border-orange-50">
-          <div className="relative max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input 
-              type="text" 
-              placeholder="Buscar por nome, telefone ou e-mail..." 
-              className="w-full pl-10 pr-4 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
+        <div className="p-4 border-b border-orange-50 space-y-3">
+          <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
+              <input 
+                type="text" 
+                placeholder="Buscar por nome, telefone, e-mail, CPF/CNPJ, CEP ou endereço..." 
+                className="w-full pl-10 pr-10 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+            >
+              <option value="name_asc">Ordem: Nome (A–Z)</option>
+              <option value="name_desc">Ordem: Nome (Z–A)</option>
+              <option value="recent">Mais recentes</option>
+            </select>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { id: 'all', label: `Todos (${customers.length})` },
+              { id: 'with_doc', label: 'Com CPF/CNPJ' },
+              { id: 'with_address', label: 'Com endereço' },
+              { id: 'incomplete', label: 'Cadastro incompleto' },
+            ].map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setProfileFilter(chip.id as any)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  profileFilter === chip.id
+                    ? 'bg-orange-600 text-white shadow-sm'
+                    : 'bg-orange-50 text-gray-600 hover:bg-orange-100'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -565,18 +633,32 @@ export default function Customers({ user }: { user: any }) {
             </div>
             
             <div className="p-6 overflow-y-auto flex-1 bg-gray-50">
-              <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-                <Smartphone className="w-5 h-5 text-orange-600" />
-                Ordens de Serviço ({customerHistory.length})
-              </h3>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                  <Smartphone className="w-5 h-5 text-orange-600" />
+                  Ordens de Serviço ({customerHistory.filter(os => historyStatusFilter === 'all' || os.status === historyStatusFilter).length})
+                </h3>
+                <select
+                  value={historyStatusFilter}
+                  onChange={(e) => setHistoryStatusFilter(e.target.value as any)}
+                  className="px-3 py-1.5 bg-white border border-gray-200 rounded-xl text-xs font-bold text-gray-700 outline-none"
+                >
+                  <option value="all">Todos os status</option>
+                  <option value="pending">Pendente</option>
+                  <option value="in-progress">Em Reparo</option>
+                  <option value="completed">Pronto</option>
+                  <option value="delivered">Entregue</option>
+                  <option value="cancelled">Cancelado</option>
+                </select>
+              </div>
               
               {isLoadingHistory ? (
                 <div className="flex justify-center py-8">
                   <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-orange-500"></div>
                 </div>
-              ) : customerHistory.length > 0 ? (
+              ) : customerHistory.filter(os => historyStatusFilter === 'all' || os.status === historyStatusFilter).length > 0 ? (
                 <div className="space-y-4">
-                  {customerHistory.map(os => (
+                  {customerHistory.filter(os => historyStatusFilter === 'all' || os.status === historyStatusFilter).map(os => (
                     <div key={os.id} className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
                       <div className="flex justify-between items-start mb-2">
                         <div>

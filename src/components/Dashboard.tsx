@@ -28,12 +28,13 @@ import {
   Filter,
   History,
   ShoppingCart,
-  PieChart as PieChartIcon
+  PieChart as PieChartIcon,
+  X
 } from 'lucide-react';
 import { supabase } from '../supabase';
-import { formatCurrency } from '../utils/format';
-import { subDays, format, eachDayOfInterval, isWithinInterval, startOfDay, endOfDay, parseISO, startOfWeek, startOfMonth } from 'date-fns';
-import { ptBR } from 'date-fns/locale';
+import { formatCurrency, getPaymentMethodLabel } from '../utils/format';
+import DateRangeFilter from './DateRangeFilter';
+import { format, eachDayOfInterval, eachMonthOfInterval, differenceInDays, startOfDay, endOfDay, parseISO } from 'date-fns';
 
 const COLORS = ['#f97316', '#fb923c', '#fdba74', '#fed7aa', '#ffedd5', '#ea580c', '#c2410c', '#9a3412'];
 
@@ -44,6 +45,10 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
     start: format(new Date(), 'yyyy-MM-dd'),
     end: format(new Date(), 'yyyy-MM-dd')
   });
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'sales' | 'orders'>('all');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'cash' | 'pix' | 'credit_card' | 'debit_card' | 'multiple'>('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [availableCategories, setAvailableCategories] = useState<string[]>([]);
 
   const [stats, setStats] = useState({
     totalSales: 0,
@@ -83,7 +88,12 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
         }
 
         const productMap = new Map();
-        allProductsRes.data?.forEach(p => productMap.set(p.id, p));
+        const catSet = new Set<string>(['Serviços']);
+        allProductsRes.data?.forEach(p => {
+          productMap.set(p.id, p);
+          if (p.category) catSet.add(p.category);
+        });
+        setAvailableCategories(Array.from(catSet).sort((a, b) => a.localeCompare(b)));
 
         const parseCost = (val: any) => {
           if (val === undefined || val === null || val === '') return 0;
@@ -96,14 +106,21 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
         const productSalesCount: Record<string, { name: string, quantity: number, total: number }> = {};
         const categorySales: Record<string, number> = {};
         const paymentMethods: Record<string, number> = {};
+        const dailySalesByKey: Record<string, number> = {};
+        const dailyOrdersByKey: Record<string, number> = {};
+
+        const matchesPayment = (method?: string) => paymentFilter === 'all' || (method || 'Outros') === paymentFilter;
+
+        const filteredSalesData = sourceFilter === 'orders'
+          ? []
+          : (salesRes.data || []).filter(s => matchesPayment(s.payment_method));
 
         // Process Sales
-        salesRes.data?.forEach(s => {
-          revenue += Number(s.total) || 0;
-          const method = s.payment_method || 'Outros';
-          paymentMethods[method] = (paymentMethods[method] || 0) + Number(s.total);
-
+        filteredSalesData.forEach(s => {
           const items = s.items as any[];
+          let saleMatchedRevenue = 0;
+          let saleMatchedCost = 0;
+
           items?.forEach(item => {
             if (item.productId === 'METADATA') return;
             
@@ -111,6 +128,11 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
             const itemTotal = (Number(item.price) || 0) * quantity;
             const productId = item.productId;
             const product = productMap.get(productId);
+            const category = product?.category || 'Sem Categoria';
+
+            if (categoryFilter !== 'all' && category !== categoryFilter) return;
+
+            saleMatchedRevenue += itemTotal;
             
             if (productId) {
               if (!productSalesCount[productId]) {
@@ -119,16 +141,31 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
               productSalesCount[productId].quantity += quantity;
               productSalesCount[productId].total += itemTotal;
 
-              const category = product?.category || 'Sem Categoria';
               categorySales[category] = (categorySales[category] || 0) + itemTotal;
             }
 
             if (item.cost !== undefined) {
-              totalCost += parseCost(item.cost) * quantity;
+              saleMatchedCost += parseCost(item.cost) * quantity;
             } else if (productId) {
-              totalCost += parseCost(product?.cost) * quantity;
+              saleMatchedCost += parseCost(product?.cost) * quantity;
             }
           });
+
+          const effectiveTotal = categoryFilter === 'all' ? (Number(s.total) || 0) : saleMatchedRevenue;
+          if (effectiveTotal > 0 || categoryFilter === 'all') {
+            revenue += effectiveTotal;
+            totalCost += saleMatchedCost;
+            const method = s.payment_method || 'Outros';
+            paymentMethods[method] = (paymentMethods[method] || 0) + effectiveTotal;
+
+            const d = new Date(s.created_at);
+            if (!isNaN(d.getTime())) {
+              const dayKey = format(d, 'yyyy-MM-dd');
+              const monthKey = format(d, 'yyyy-MM');
+              dailySalesByKey[dayKey] = (dailySalesByKey[dayKey] || 0) + effectiveTotal;
+              dailySalesByKey[monthKey] = (dailySalesByKey[monthKey] || 0) + effectiveTotal;
+            }
+          }
         });
 
         // Combine and deduplicate orders
@@ -136,42 +173,66 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
         ordersCreatedRes.data?.forEach(o => allOrdersMap.set(o.id, o));
         ordersUpdatedRes.data?.forEach(o => allOrdersMap.set(o.id, o));
         const allOrders = Array.from(allOrdersMap.values());
+        const filteredOrdersData = sourceFilter === 'sales'
+          ? []
+          : allOrders.filter(o => matchesPayment(o.payment_method));
 
         // Process Orders
-        allOrders.forEach(o => {
+        filteredOrdersData.forEach(o => {
           if (o.status === 'delivered') {
-            revenue += Number(o.total_value) || 0;
-            const method = o.payment_method || 'Outros';
-            paymentMethods[method] = (paymentMethods[method] || 0) + Number(o.total_value);
-
             const parts = o.parts_used as any[];
+            let orderMatchedRevenue = 0;
+            let orderMatchedCost = 0;
+
             parts?.forEach(part => {
               const quantity = Number(part.quantity) || 1;
               const productId = part.productId;
               const product = productMap.get(productId);
+              const category = product?.category || 'Peças/Serviços';
+              const partTotal = (Number(part.price) || 0) * quantity;
+
+              if (categoryFilter !== 'all' && category !== categoryFilter) return;
+
+              orderMatchedRevenue += partTotal;
 
               if (productId) {
                 if (!productSalesCount[productId]) {
                   productSalesCount[productId] = { name: part.name || product?.name || 'Peça', quantity: 0, total: 0 };
                 }
                 productSalesCount[productId].quantity += quantity;
-                productSalesCount[productId].total += (Number(part.price) || 0) * quantity;
+                productSalesCount[productId].total += partTotal;
 
-                const category = product?.category || 'Peças/Serviços';
-                categorySales[category] = (categorySales[category] || 0) + (Number(part.price) || 0) * quantity;
+                categorySales[category] = (categorySales[category] || 0) + partTotal;
               }
 
               if (part.cost !== undefined) {
-                totalCost += parseCost(part.cost) * quantity;
+                orderMatchedCost += parseCost(part.cost) * quantity;
               } else if (productId) {
-                totalCost += parseCost(product?.cost) * quantity;
+                orderMatchedCost += parseCost(product?.cost) * quantity;
               }
             });
 
             // Labor/Service as a category
             const laborValue = Number(o.labor_value) || 0;
-            if (laborValue > 0) {
+            if (laborValue > 0 && (categoryFilter === 'all' || categoryFilter === 'Serviços')) {
               categorySales['Serviços'] = (categorySales['Serviços'] || 0) + laborValue;
+              orderMatchedRevenue += laborValue;
+            }
+
+            const effectiveOrderTotal = categoryFilter === 'all' ? (Number(o.total_value) || 0) : orderMatchedRevenue;
+            if (effectiveOrderTotal > 0 || categoryFilter === 'all') {
+              revenue += effectiveOrderTotal;
+              totalCost += orderMatchedCost;
+              const method = o.payment_method || 'Outros';
+              paymentMethods[method] = (paymentMethods[method] || 0) + effectiveOrderTotal;
+
+              const d = new Date(o.updated_at || o.created_at);
+              if (!isNaN(d.getTime())) {
+                const dayKey = format(d, 'yyyy-MM-dd');
+                const monthKey = format(d, 'yyyy-MM');
+                dailyOrdersByKey[dayKey] = (dailyOrdersByKey[dayKey] || 0) + effectiveOrderTotal;
+                dailyOrdersByKey[monthKey] = (dailyOrdersByKey[monthKey] || 0) + effectiveOrderTotal;
+              }
             }
           }
         });
@@ -179,29 +240,45 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
         let expenses = 0;
         expensesRes.data?.forEach(e => expenses += Number(e.amount) || 0);
 
-        // Process chart data (Daily Trend)
-        const days = eachDayOfInterval({ start: parseISO(dateRange.start), end: parseISO(dateRange.end) });
-        const chartData = days.map(day => {
-          const dayStr = format(day, 'yyyy-MM-dd');
-          const dayName = format(day, 'dd/MM');
-          
-          const daySales = (salesRes.data || [])
-            .filter(s => format(new Date(s.created_at), 'yyyy-MM-dd') === dayStr)
-            .reduce((acc, s) => acc + Number(s.total), 0);
-          
-          const dayOrders = allOrders
-            .filter(o => o.status === 'delivered' && (
-              format(new Date(o.updated_at || o.created_at), 'yyyy-MM-dd') === dayStr
-            ))
-            .reduce((acc, o) => acc + Number(o.total_value), 0);
+        // Process chart data (group by month for large intervals so "Tempo Total" stays fast & readable)
+        let chartStart = parseISO(dateRange.start);
+        const chartEnd = parseISO(dateRange.end);
+        if (dateRange.start === '2000-01-01') {
+          const allDates = [
+            ...filteredSalesData.map(s => new Date(s.created_at)),
+            ...filteredOrdersData.map(o => new Date(o.updated_at || o.created_at)),
+          ].filter(d => !isNaN(d.getTime()));
+          if (allDates.length > 0) {
+            chartStart = new Date(Math.min(...allDates.map(d => d.getTime())));
+          } else {
+            chartStart = chartEnd;
+          }
+        }
 
-          return { 
-            name: dayName, 
-            vendas: daySales, 
-            os: dayOrders,
-            total: daySales + dayOrders
-          };
-        });
+        const totalDays = Math.abs(differenceInDays(chartEnd, chartStart));
+        const chartData = totalDays > 60
+          ? eachMonthOfInterval({ start: chartStart, end: chartEnd }).map(month => {
+              const monthKey = format(month, 'yyyy-MM');
+              const monthSales = dailySalesByKey[monthKey] || 0;
+              const monthOrders = dailyOrdersByKey[monthKey] || 0;
+              return {
+                name: format(month, 'MM/yy'),
+                vendas: monthSales,
+                os: monthOrders,
+                total: monthSales + monthOrders,
+              };
+            })
+          : eachDayOfInterval({ start: chartStart, end: chartEnd }).map(day => {
+              const dayKey = format(day, 'yyyy-MM-dd');
+              const daySales = dailySalesByKey[dayKey] || 0;
+              const dayOrders = dailyOrdersByKey[dayKey] || 0;
+              return {
+                name: format(day, 'dd/MM'),
+                vendas: daySales,
+                os: dayOrders,
+                total: daySales + dayOrders,
+              };
+            });
 
         // Top Products
         const topProducts = Object.values(productSalesCount)
@@ -216,17 +293,14 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
         // Payment Method Data
         const paymentMethodData = Object.entries(paymentMethods)
           .map(([name, value]) => ({ 
-            name: name === 'cash' ? 'Dinheiro' : 
-                  name === 'pix' ? 'PIX' : 
-                  name === 'credit_card' ? 'Cartão Crédito' : 
-                  name === 'debit_card' ? 'Cartão Débito' : name, 
+            name: getPaymentMethodLabel(name), 
             value 
           }))
           .sort((a, b) => b.value - a.value);
 
         setStats({
-          totalSales: salesRes.data?.length || 0,
-          totalOrders: allOrders.length || 0,
+          totalSales: filteredSalesData.length || 0,
+          totalOrders: filteredOrdersData.length || 0,
           lowStock: lowStockRes.data?.length || 0,
           revenue,
           expenses: expenses,
@@ -248,7 +322,7 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
     if (isActive) {
       fetchData();
     }
-  }, [dateRange, user.id, isActive]);
+  }, [dateRange, sourceFilter, paymentFilter, categoryFilter, user.id, isActive]);
 
   if (isLoading) {
     return (
@@ -291,77 +365,65 @@ export default function Dashboard({ user, isActive = true }: { user: any, isActi
           <p className="text-gray-500 font-medium">Gestão e indicadores da sua assistência.</p>
         </div>
         
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setDateRange({
-                start: format(new Date(), 'yyyy-MM-dd'),
-                end: format(new Date(), 'yyyy-MM-dd')
-              })}
-              className="px-3 py-1.5 text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-            >
-              Hoje
-            </button>
-            <button
-              onClick={() => setDateRange({
-                start: format(startOfWeek(new Date(), { weekStartsOn: 0 }), 'yyyy-MM-dd'),
-                end: format(new Date(), 'yyyy-MM-dd')
-              })}
-              className="px-3 py-1.5 text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-            >
-              Esta Semana
-            </button>
-            <button
-              onClick={() => setDateRange({
-                start: format(startOfMonth(new Date()), 'yyyy-MM-dd'),
-                end: format(new Date(), 'yyyy-MM-dd')
-              })}
-              className="px-3 py-1.5 text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-            >
-              Este Mês
-            </button>
-            <button
-              onClick={() => setDateRange({
-                start: format(subDays(new Date(), 30), 'yyyy-MM-dd'),
-                end: format(new Date(), 'yyyy-MM-dd')
-              })}
-              className="px-3 py-1.5 text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-            >
-              Últimos 30 Dias
-            </button>
-            <button
-              onClick={() => setDateRange({
-                start: '2000-01-01',
-                end: format(new Date(), 'yyyy-MM-dd')
-              })}
-              className="px-3 py-1.5 text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-            >
-              Tempo Total
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 bg-white p-2 rounded-2xl shadow-sm border border-orange-100">
-            <div className="flex items-center gap-2 px-3 py-2 bg-orange-50 rounded-xl border border-orange-100">
-              <Calendar className="w-4 h-4 text-orange-600" />
-              <input 
-                type="date" 
-                value={dateRange.start}
-                onChange={(e) => setDateRange(prev => ({ ...prev, start: e.target.value }))}
-                className="bg-transparent border-none text-sm font-bold text-orange-900 focus:ring-0 p-0"
-              />
-            </div>
-            <span className="text-gray-400 font-bold">até</span>
-            <div className="flex items-center gap-2 px-3 py-2 bg-orange-50 rounded-xl border border-orange-100">
-              <Calendar className="w-4 h-4 text-orange-600" />
-              <input 
-                type="date" 
-                value={dateRange.end}
-                onChange={(e) => setDateRange(prev => ({ ...prev, end: e.target.value }))}
-                className="bg-transparent border-none text-sm font-bold text-orange-900 focus:ring-0 p-0"
-              />
-            </div>
-          </div>
-        </div>
+        <DateRangeFilter
+          dateRange={dateRange}
+          onChange={setDateRange}
+          includeYear={true}
+          includeAllTime={true}
+        />
       </header>
+
+      <div className="bg-white p-4 rounded-2xl border border-orange-100 shadow-sm flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-2 text-xs font-bold text-gray-500 uppercase mr-1">
+          <Filter className="w-4 h-4 text-orange-600" />
+          Filtros:
+        </div>
+        <select
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value as any)}
+          className="px-3 py-2 bg-orange-50 rounded-xl text-xs font-bold text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+        >
+          <option value="all">Origem: Vendas + OS</option>
+          <option value="sales">Somente Vendas PDV</option>
+          <option value="orders">Somente Ordens de Serviço</option>
+        </select>
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          className="px-3 py-2 bg-orange-50 rounded-xl text-xs font-bold text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+        >
+          <option value="all">Todas as categorias</option>
+          {availableCategories.map(cat => (
+            <option key={cat} value={cat}>{cat}</option>
+          ))}
+        </select>
+        <select
+          value={paymentFilter}
+          onChange={(e) => setPaymentFilter(e.target.value as any)}
+          className="px-3 py-2 bg-orange-50 rounded-xl text-xs font-bold text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+        >
+          <option value="all">Todos os pagamentos</option>
+          <option value="cash">Dinheiro</option>
+          <option value="pix">PIX</option>
+          <option value="credit_card">Crédito</option>
+          <option value="debit_card">Débito</option>
+          <option value="multiple">Múltiplos</option>
+        </select>
+        {(sourceFilter !== 'all' || categoryFilter !== 'all' || paymentFilter !== 'all') && (
+          <button
+            type="button"
+            onClick={() => {
+              setSourceFilter('all');
+              setCategoryFilter('all');
+              setPaymentFilter('all');
+            }}
+            className="ml-auto flex items-center gap-1 px-3 py-2 text-xs font-bold text-orange-600 hover:bg-orange-50 rounded-xl"
+          >
+            <X className="w-3.5 h-3.5" />
+            Limpar filtros
+          </button>
+        )}
+      </div>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">

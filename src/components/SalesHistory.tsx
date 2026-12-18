@@ -14,18 +14,26 @@ import {
   Edit,
   DollarSign,
   X,
-  Printer
+  Printer,
+  Filter
 } from 'lucide-react';
 import { supabase } from '../supabase';
-import { formatCurrency, formatDate } from '../utils/format';
+import { formatCurrency, formatDate, formatDateOnly, getPaymentMethodLabel } from '../utils/format';
+import DateRangeFilter from './DateRangeFilter';
 import { jsPDF } from 'jspdf';
 import 'jspdf-autotable';
-import { format, startOfDay, endOfDay, parseISO, startOfWeek, startOfMonth, subDays } from 'date-fns';
+import { format, startOfDay, endOfDay, parseISO } from 'date-fns';
 
 export default function SalesHistory({ user, onNavigate }: { user: any, onNavigate?: (tab: string) => void }) {
   const [isLoading, setIsLoading] = useState(true);
   const [sales, setSales] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'cash' | 'pix' | 'credit_card' | 'debit_card' | 'multiple'>('all');
+  const [adjustmentFilter, setAdjustmentFilter] = useState<'all' | 'discount' | 'addition'>('all');
+  const [minTotal, setMinTotal] = useState('');
+  const [maxTotal, setMaxTotal] = useState('');
+  const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'total_desc' | 'total_asc'>('date_desc');
+  const [showFilters, setShowFilters] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [saleToDelete, setSaleToDelete] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -227,21 +235,77 @@ export default function SalesHistory({ user, onNavigate }: { user: any, onNaviga
     }
   };
 
-  const getPaymentLabel = (method: string) => {
-    switch (method) {
-      case 'cash': return 'Dinheiro';
-      case 'credit_card': return 'Crédito';
-      case 'debit_card': return 'Débito';
-      case 'pix': return 'PIX';
-      case 'multiple': return 'Múltiplos';
-      default: return method;
-    }
+  const getPaymentLabel = (method: string) => getPaymentMethodLabel(method);
+
+  const activeFiltersCount = [
+    paymentFilter !== 'all',
+    adjustmentFilter !== 'all',
+    minTotal !== '',
+    maxTotal !== '',
+    sortBy !== 'date_desc',
+  ].filter(Boolean).length;
+
+  const resetFilters = () => {
+    setSearchTerm('');
+    setPaymentFilter('all');
+    setAdjustmentFilter('all');
+    setMinTotal('');
+    setMaxTotal('');
+    setSortBy('date_desc');
   };
 
-  const filteredSales = sales.filter(s => 
-    s.payment_method.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    s.total.toString().includes(searchTerm)
-  );
+  const filteredSales = React.useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const min = minTotal !== '' ? Number(minTotal.replace(',', '.')) : null;
+    const max = maxTotal !== '' ? Number(maxTotal.replace(',', '.')) : null;
+
+    const list = sales.filter((s) => {
+      const paymentLabel = getPaymentLabel(s.payment_method).toLowerCase();
+      const itemNames = Array.isArray(s.items) ? s.items.map((i: any) => i.name || '').join(' ').toLowerCase() : '';
+      const subPayments = Array.isArray(s.payments) ? s.payments.map((p: any) => getPaymentLabel(p.method)).join(' ').toLowerCase() : '';
+
+      const matchesSearch =
+        !term ||
+        (s.payment_method && s.payment_method.toLowerCase().includes(term)) ||
+        paymentLabel.includes(term) ||
+        subPayments.includes(term) ||
+        itemNames.includes(term) ||
+        String(s.total ?? '').includes(term);
+
+      const matchesPayment =
+        paymentFilter === 'all' ||
+        s.payment_method === paymentFilter ||
+        (Array.isArray(s.payments) && s.payments.some((p: any) => p.method === paymentFilter));
+
+      const matchesAdjustment =
+        adjustmentFilter === 'all' ||
+        (adjustmentFilter === 'discount' && Number(s.discount || 0) > 0) ||
+        (adjustmentFilter === 'addition' && Number(s.addition || 0) > 0);
+
+      const totalVal = Number(s.total) || 0;
+      const matchesMin = min === null || isNaN(min) || totalVal >= min;
+      const matchesMax = max === null || isNaN(max) || totalVal <= max;
+
+      return matchesSearch && matchesPayment && matchesAdjustment && matchesMin && matchesMax;
+    });
+
+    return [...list].sort((a, b) => {
+      switch (sortBy) {
+        case 'date_asc':
+          return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+        case 'total_desc':
+          return (Number(b.total) || 0) - (Number(a.total) || 0);
+        case 'total_asc':
+          return (Number(a.total) || 0) - (Number(b.total) || 0);
+        case 'date_desc':
+        default:
+          return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      }
+    });
+  }, [sales, searchTerm, paymentFilter, adjustmentFilter, minTotal, maxTotal, sortBy]);
+
+  const filteredTotalAmount = filteredSales.reduce((acc, s) => acc + (Number(s.total) || 0), 0);
+  const averageTicket = filteredSales.length > 0 ? filteredTotalAmount / filteredSales.length : 0;
 
   const exportToPDF = () => {
     const doc = new jsPDF();
@@ -250,7 +314,7 @@ export default function SalesHistory({ user, onNavigate }: { user: any, onNaviga
     doc.text('Relatório de Vendas', 14, 22);
     
     doc.setFontSize(11);
-    doc.text(`Período: ${formatDate(dateRange.start)} até ${formatDate(dateRange.end)}`, 14, 30);
+    doc.text(`Período: ${formatDateOnly(dateRange.start)} até ${formatDateOnly(dateRange.end)}`, 14, 30);
     
     const tableColumn = ["Data", "Itens", "Método", "Total"];
     const tableRows: any[] = [];
@@ -318,98 +382,166 @@ export default function SalesHistory({ user, onNavigate }: { user: any, onNaviga
           </div>
         </div>
 
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setDateRange({
-                start: format(new Date(), 'yyyy-MM-dd'),
-                end: format(new Date(), 'yyyy-MM-dd')
-              })}
-              className="px-3 py-1.5 text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-            >
-              Hoje
-            </button>
-            <button
-              onClick={() => setDateRange({
-                start: format(startOfWeek(new Date(), { weekStartsOn: 0 }), 'yyyy-MM-dd'),
-                end: format(new Date(), 'yyyy-MM-dd')
-              })}
-              className="px-3 py-1.5 text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-            >
-              Esta Semana
-            </button>
-            <button
-              onClick={() => setDateRange({
-                start: format(startOfMonth(new Date()), 'yyyy-MM-dd'),
-                end: format(new Date(), 'yyyy-MM-dd')
-              })}
-              className="px-3 py-1.5 text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-            >
-              Este Mês
-            </button>
-            <button
-              onClick={() => setDateRange({
-                start: format(subDays(new Date(), 30), 'yyyy-MM-dd'),
-                end: format(new Date(), 'yyyy-MM-dd')
-              })}
-              className="px-3 py-1.5 text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-            >
-              Últimos 30 Dias
-            </button>
-            <button
-              onClick={() => setDateRange({
-                start: '2000-01-01',
-                end: format(new Date(), 'yyyy-MM-dd')
-              })}
-              className="px-3 py-1.5 text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-            >
-              Tempo Total
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 bg-white p-2 rounded-2xl shadow-sm border border-orange-100">
-            <div className="flex items-center gap-2 px-3 py-2 bg-orange-50 rounded-xl border border-orange-100">
-              <Calendar className="w-4 h-4 text-orange-600" />
-              <input 
-                type="date" 
-                value={dateRange.start}
-                onChange={(e) => setDateRange(prev => ({ ...prev, start: e.target.value }))}
-                className="bg-transparent border-none text-sm font-bold text-orange-900 focus:ring-0 p-0"
-              />
-            </div>
-            <span className="text-gray-400 font-bold">até</span>
-            <div className="flex items-center gap-2 px-3 py-2 bg-orange-50 rounded-xl border border-orange-100">
-              <Calendar className="w-4 h-4 text-orange-600" />
-              <input 
-                type="date" 
-                value={dateRange.end}
-                onChange={(e) => setDateRange(prev => ({ ...prev, end: e.target.value }))}
-                className="bg-transparent border-none text-sm font-bold text-orange-900 focus:ring-0 p-0"
-              />
-            </div>
+        <DateRangeFilter
+          dateRange={dateRange}
+          onChange={setDateRange}
+          extraActions={
             <button
               onClick={exportToPDF}
-              className="ml-2 px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold rounded-xl transition-colors flex items-center gap-2"
+              className="ml-auto px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold rounded-xl transition-colors flex items-center gap-2"
               title="Exportar para PDF"
             >
               <Printer className="w-4 h-4" />
               Exportar PDF
             </button>
-          </div>
-        </div>
+          }
+        />
       </header>
 
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-orange-100 shadow-sm">
+          <p className="text-xs font-bold text-gray-400 uppercase">Vendas Filtradas</p>
+          <p className="text-2xl font-black text-gray-900 mt-1">{filteredSales.length}</p>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-orange-100 shadow-sm">
+          <p className="text-xs font-bold text-gray-400 uppercase">Total Filtrado</p>
+          <p className="text-2xl font-black text-orange-600 mt-1">{formatCurrency(filteredTotalAmount)}</p>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-orange-100 shadow-sm">
+          <p className="text-xs font-bold text-gray-400 uppercase">Ticket Médio</p>
+          <p className="text-2xl font-black text-emerald-600 mt-1">{formatCurrency(averageTicket)}</p>
+        </div>
+      </div>
+
       <div className="bg-white rounded-2xl shadow-sm border border-orange-100 overflow-hidden">
-        <div className="p-4 border-b border-orange-50">
-          <div className="relative max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input 
-              type="text" 
-              placeholder="Buscar por valor ou método..." 
-              className="w-full pl-10 pr-4 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
+        <div className="p-4 border-b border-orange-50 space-y-4">
+          <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
+              <input 
+                type="text" 
+                placeholder="Buscar por produto vendido, pagamento ou valor..." 
+                className="w-full pl-10 pr-10 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowFilters(!showFilters)}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl font-semibold text-sm border transition-all ${
+                  showFilters || activeFiltersCount > 0
+                    ? 'bg-orange-100 text-orange-700 border-orange-200'
+                    : 'bg-white text-gray-600 border-gray-200 hover:bg-orange-50'
+                }`}
+              >
+                <Filter className="w-4 h-4" />
+                Filtros
+                {activeFiltersCount > 0 && (
+                  <span className="bg-orange-600 text-white text-xs font-bold px-2 py-0.5 rounded-full">
+                    {activeFiltersCount}
+                  </span>
+                )}
+              </button>
+              {(activeFiltersCount > 0 || searchTerm) && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="px-3 py-2 text-xs font-bold text-gray-500 hover:text-orange-600 hover:bg-orange-50 rounded-xl"
+                >
+                  Limpar
+                </button>
+              )}
+            </div>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { id: 'all', label: 'Todos Pagamentos' },
+              { id: 'cash', label: 'Dinheiro' },
+              { id: 'pix', label: 'PIX' },
+              { id: 'credit_card', label: 'Crédito' },
+              { id: 'debit_card', label: 'Débito' },
+              { id: 'multiple', label: 'Múltiplos' },
+            ].map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setPaymentFilter(chip.id as any)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  paymentFilter === chip.id
+                    ? 'bg-orange-600 text-white shadow-sm'
+                    : 'bg-orange-50 text-gray-600 hover:bg-orange-100'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          {showFilters && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-orange-50">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Descontos / Acréscimos</label>
+                <select
+                  value={adjustmentFilter}
+                  onChange={(e) => setAdjustmentFilter(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="all">Todas as vendas</option>
+                  <option value="discount">Com desconto</option>
+                  <option value="addition">Com acréscimo</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Valor Mínimo (R$)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="0,00"
+                  value={minTotal}
+                  onChange={(e) => setMinTotal(e.target.value)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Valor Máximo (R$)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="Sem limite"
+                  value={maxTotal}
+                  onChange={(e) => setMaxTotal(e.target.value)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Ordenar por</label>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="date_desc">Mais recentes</option>
+                  <option value="date_asc">Mais antigas</option>
+                  <option value="total_desc">Maior valor</option>
+                  <option value="total_asc">Menor valor</option>
+                </select>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="overflow-x-auto">

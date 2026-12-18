@@ -36,7 +36,8 @@ import {
   Cell
 } from 'recharts';
 import { supabase } from '../supabase';
-import { formatCurrency, formatCurrencyInput, parseCurrencyInput } from '../utils/format';
+import { formatCurrency, formatCurrencyInput, parseCurrencyInput, getPaymentMethodLabel } from '../utils/format';
+import DateRangeFilter from './DateRangeFilter';
 import { format, startOfMonth, endOfMonth, subDays, isWithinInterval, parseISO, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfYear, endOfYear } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
@@ -103,6 +104,11 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
   }, [isOpeningModal, isClosingModal, isMovementModal, isEditSessionModalOpen, isDeleteSessionModalOpen]);
   
   const [showFinanceDetails, setShowFinanceDetails] = useState(false);
+  const [txSearch, setTxSearch] = useState('');
+  const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'sale' | 'order' | 'suprimento' | 'sangria'>('all');
+  const [txPaymentFilter, setTxPaymentFilter] = useState<'all' | 'cash' | 'pix' | 'credit_card' | 'debit_card' | 'multiple'>('all');
+  const [showAllTransactions, setShowAllTransactions] = useState(false);
+  const [closureDiffFilter, setClosureDiffFilter] = useState<'all' | 'negative' | 'positive' | 'zero'>('all');
   
   const [dateRange, setDateRange] = useState({
     start: format(new Date(), 'yyyy-MM-dd'),
@@ -189,6 +195,10 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
   useEffect(() => {
     fetchSessionsHistory();
   }, [historyDateRange]);
+
+  useEffect(() => {
+    fetchData();
+  }, [dateRange]);
 
   useEffect(() => {
     if (isActive) {
@@ -986,37 +996,17 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
 
     {showFinanceDetails && (
       <div className="bg-white p-4 rounded-3xl border border-orange-100 shadow-sm animate-in fade-in slide-in-from-top-4">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <Calendar className="w-5 h-5 text-orange-600" />
             <span className="text-sm font-bold text-gray-700">Período Selecionado:</span>
           </div>
-          <div className="flex items-center gap-2 bg-orange-50 p-1 rounded-2xl border border-orange-100">
-            <div className="flex items-center gap-2 px-3">
-              <input 
-                type="date" 
-                className="text-sm font-bold outline-none border-none bg-transparent text-orange-900"
-                value={dateRange.start}
-                onChange={e => setDateRange({...dateRange, start: e.target.value})}
-              />
-            </div>
-            <span className="text-orange-200">|</span>
-            <div className="flex items-center gap-2 px-3">
-              <input 
-                type="date" 
-                className="text-sm font-bold outline-none border-none bg-transparent text-orange-900"
-                value={dateRange.end}
-                onChange={e => setDateRange({...dateRange, end: e.target.value})}
-              />
-            </div>
-            <button 
-              onClick={() => fetchData()}
-              className="bg-orange-600 text-white p-2 rounded-xl hover:bg-orange-700 transition-colors"
-              title="Atualizar dados"
-            >
-              <Search className="w-4 h-4" />
-            </button>
-          </div>
+          <DateRangeFilter
+            dateRange={dateRange}
+            onChange={setDateRange}
+            includeYear={true}
+            includeAllTime={true}
+          />
         </div>
       </div>
     )}
@@ -1304,150 +1294,203 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
           )}
 
           {/* Recent Transactions List */}
-          <div className="bg-white rounded-3xl border border-orange-100 shadow-sm overflow-hidden">
-            <div className="p-6 border-b border-orange-50 flex items-center justify-between">
-              <h3 className="font-bold text-gray-900">Transações Recentes</h3>
-              <button className="text-orange-600 text-sm font-bold hover:underline">Ver Tudo</button>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead className="bg-orange-50/50 text-gray-500 text-xs font-bold uppercase tracking-wider">
-                  <tr>
-                    <th className="px-6 py-4">Data/Hora</th>
-                    <th className="px-6 py-4">Tipo</th>
-                    <th className="px-6 py-4">Pagamento</th>
-                    <th className="px-6 py-4 text-right">Valor</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-orange-50">
-                  {/* Manual Movements */}
-                  {filteredMovements.map((movement, index) => (
-                    <tr key={`mov-${index}`} className="hover:bg-orange-50/30 transition-colors">
-                      <td className="px-6 py-4">
-                        <div className="flex flex-col">
-                          <span className="text-sm font-bold text-gray-900">
-                            {format(parseISO(movement.created_at), 'dd/MM/yyyy')}
-                          </span>
-                          <span className="text-xs text-gray-400">
-                            {format(parseISO(movement.created_at), 'HH:mm')}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <div className={`w-2 h-2 rounded-full ${movement.type === 'suprimento' ? 'bg-emerald-500' : 'bg-red-500'}`}></div>
-                          <span className="text-sm font-medium text-gray-700">
-                            {movement.type === 'suprimento' ? 'Suprimento' : 'Sangria'}
-                            {movement.description && <span className="text-xs text-gray-400 ml-2">- {movement.description}</span>}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className="text-xs font-bold px-2 py-1 bg-gray-100 text-gray-600 rounded-lg uppercase">
-                          {movement.payment_method === 'cash' ? 'Dinheiro' : 
-                           movement.payment_method === 'pix' ? 'PIX' : 
-                           movement.payment_method === 'credit_card' ? 'Crédito' : 
-                           movement.payment_method === 'debit_card' ? 'Débito' : 'Dinheiro'}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        <span className={`text-sm font-black ${movement.type === 'suprimento' ? 'text-emerald-600' : 'text-red-600'}`}>
-                          {movement.type === 'suprimento' ? '+' : '-'}{formatCurrency(movement.amount)}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                  
-                  {/* Sales and Orders */}
-                  {allTransactions.slice(0, 10).map((transaction, index) => (
-                    <tr key={index} className="hover:bg-orange-50/30 transition-colors">
-                      <td className="px-6 py-4">
-                        <div className="flex flex-col">
-                          <span className="text-sm font-bold text-gray-900">
-                            {format(parseISO(transaction.updatedAt || transaction.createdAt || transaction.created_at), 'dd/MM/yyyy')}
-                          </span>
-                          <span className="text-xs text-gray-400">
-                            {format(parseISO(transaction.updatedAt || transaction.createdAt || transaction.created_at), 'HH:mm')}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <div className={`w-2 h-2 rounded-full ${transaction.type === 'sale' ? 'bg-orange-500' : 'bg-blue-500'}`}></div>
-                          <span className="text-sm font-medium text-gray-700">{transaction.label}</span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className="text-xs font-bold px-2 py-1 bg-gray-100 text-gray-600 rounded-lg uppercase">
-                          {(transaction.paymentMethod || transaction.payment_method) === 'cash' ? 'Dinheiro' : 
-                           (transaction.paymentMethod || transaction.payment_method) === 'pix' ? 'PIX' : 
-                           (transaction.paymentMethod || transaction.payment_method) === 'credit_card' ? 'Crédito' : 'Débito'}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        <span className="text-sm font-black text-gray-900">
-                          {formatCurrency(transaction.total || transaction.totalValue || transaction.total_value)}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                  {allTransactions.length === 0 && movements.length === 0 && (
-                    <tr>
-                      <td colSpan={4} className="px-6 py-12 text-center text-gray-400">
-                        Nenhuma transação encontrada no período selecionado.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          {(() => {
+            const unifiedRows = [
+              ...filteredMovements.map((m: any) => ({
+                id: `mov-${m.id || m.created_at}`,
+                rowKind: m.type === 'suprimento' ? 'suprimento' : 'sangria',
+                dateStr: m.created_at,
+                label: m.type === 'suprimento' ? 'Suprimento' : 'Sangria',
+                description: m.description || '',
+                paymentMethod: m.payment_method || 'cash',
+                amount: Number(m.amount) || 0,
+                signedPrefix: m.type === 'suprimento' ? '+' : '-',
+              })),
+              ...allTransactions.map((t: any) => ({
+                id: `${t.type}-${t.id || t.createdAt}`,
+                rowKind: t.type,
+                dateStr: t.updatedAt || t.createdAt || t.created_at,
+                label: t.label,
+                description: t.device ? `${t.customerName || ''} (${t.device})` : (Array.isArray(t.items) ? t.items.map((i: any) => `${i.quantity}x ${i.name}`).join(', ') : ''),
+                paymentMethod: t.paymentMethod || t.payment_method || 'cash',
+                amount: Number(t.total || t.totalValue || t.total_value) || 0,
+                signedPrefix: '',
+              })),
+            ].sort((a, b) => new Date(b.dateStr).getTime() - new Date(a.dateStr).getTime());
+
+            const term = txSearch.trim().toLowerCase();
+            const filteredUnifiedRows = unifiedRows.filter((row) => {
+              const matchesType = txTypeFilter === 'all' || row.rowKind === txTypeFilter;
+              const matchesPayment = txPaymentFilter === 'all' || row.paymentMethod === txPaymentFilter;
+              const methodLabel = getPaymentMethodLabel(row.paymentMethod).toLowerCase();
+              const matchesSearch =
+                !term ||
+                row.label.toLowerCase().includes(term) ||
+                row.description.toLowerCase().includes(term) ||
+                methodLabel.includes(term) ||
+                String(row.amount).includes(term);
+              return matchesType && matchesPayment && matchesSearch;
+            });
+
+            const visibleRows = showAllTransactions ? filteredUnifiedRows : filteredUnifiedRows.slice(0, 10);
+
+            return (
+              <div className="bg-white rounded-3xl border border-orange-100 shadow-sm overflow-hidden">
+                <div className="p-6 border-b border-orange-50 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-bold text-gray-900">Transações Recentes</h3>
+                      <p className="text-xs text-gray-400 font-medium">
+                        Exibindo {visibleRows.length} de {filteredUnifiedRows.length} movimentações
+                      </p>
+                    </div>
+                    {filteredUnifiedRows.length > 10 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllTransactions(!showAllTransactions)}
+                        className="text-orange-600 text-sm font-bold hover:underline self-start sm:self-auto"
+                      >
+                        {showAllTransactions ? 'Mostrar menos' : `Ver Tudo (${filteredUnifiedRows.length})`}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+                    <div className="relative flex-1">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
+                      <input
+                        type="text"
+                        placeholder="Buscar por descrição, produto, cliente ou valor..."
+                        value={txSearch}
+                        onChange={(e) => setTxSearch(e.target.value)}
+                        className="w-full pl-9 pr-8 py-2 bg-orange-50/50 rounded-xl text-sm outline-none focus:ring-2 focus:ring-orange-500"
+                      />
+                      {txSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setTxSearch('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    <select
+                      value={txPaymentFilter}
+                      onChange={(e) => setTxPaymentFilter(e.target.value as any)}
+                      className="px-3 py-2 bg-orange-50/50 rounded-xl text-xs font-bold text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                    >
+                      <option value="all">Todos os pagamentos</option>
+                      <option value="cash">Dinheiro</option>
+                      <option value="pix">PIX</option>
+                      <option value="credit_card">Crédito</option>
+                      <option value="debit_card">Débito</option>
+                      <option value="multiple">Múltiplos</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { id: 'all', label: 'Todos' },
+                      { id: 'sale', label: 'Vendas PDV' },
+                      { id: 'order', label: 'Ordens de Serviço' },
+                      { id: 'suprimento', label: 'Suprimentos' },
+                      { id: 'sangria', label: 'Sangrias' },
+                    ].map((chip) => (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setTxTypeFilter(chip.id as any)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                          txTypeFilter === chip.id
+                            ? 'bg-orange-600 text-white shadow-sm'
+                            : 'bg-orange-50 text-gray-600 hover:bg-orange-100'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-orange-50/50 text-gray-500 text-xs font-bold uppercase tracking-wider">
+                      <tr>
+                        <th className="px-6 py-4">Data/Hora</th>
+                        <th className="px-6 py-4">Tipo</th>
+                        <th className="px-6 py-4">Pagamento</th>
+                        <th className="px-6 py-4 text-right">Valor</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-orange-50">
+                      {visibleRows.map((row) => (
+                        <tr key={row.id} className="hover:bg-orange-50/30 transition-colors">
+                          <td className="px-6 py-4">
+                            <div className="flex flex-col">
+                              <span className="text-sm font-bold text-gray-900">
+                                {safeFormatDate(row.dateStr, 'dd/MM/yyyy')}
+                              </span>
+                              <span className="text-xs text-gray-400">
+                                {safeFormatDate(row.dateStr, 'HH:mm')}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-6 py-4">
+                            <div className="flex items-center gap-2">
+                              <div className={`w-2 h-2 rounded-full shrink-0 ${
+                                row.rowKind === 'suprimento' ? 'bg-emerald-500' :
+                                row.rowKind === 'sangria' ? 'bg-red-500' :
+                                row.rowKind === 'sale' ? 'bg-orange-500' : 'bg-blue-500'
+                              }`}></div>
+                              <div className="min-w-0">
+                                <span className="text-sm font-medium text-gray-700">{row.label}</span>
+                                {row.description && (
+                                  <p className="text-xs text-gray-400 truncate max-w-xs">{row.description}</p>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-6 py-4">
+                            <span className="text-xs font-bold px-2 py-1 bg-gray-100 text-gray-600 rounded-lg uppercase">
+                              {getPaymentMethodLabel(row.paymentMethod)}
+                            </span>
+                          </td>
+                          <td className="px-6 py-4 text-right">
+                            <span className={`text-sm font-black ${
+                              row.rowKind === 'suprimento' ? 'text-emerald-600' :
+                              row.rowKind === 'sangria' ? 'text-red-600' : 'text-gray-900'
+                            }`}>
+                              {row.signedPrefix}{formatCurrency(row.amount)}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                      {visibleRows.length === 0 && (
+                        <tr>
+                          <td colSpan={4} className="px-6 py-12 text-center text-gray-400">
+                            Nenhuma transação encontrada para os filtros selecionados.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </>
       ) : (
         <div className="space-y-6">
           <div className="bg-white p-6 rounded-3xl border border-orange-100 shadow-sm flex flex-col gap-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <h3 className="font-bold text-gray-900">Filtros do Histórico</h3>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => handleQuickFilter('today')}
-                  className="px-4 py-2 bg-orange-50 text-orange-600 hover:bg-orange-100 rounded-xl text-sm font-medium transition-colors"
-                >
-                  Hoje
-                </button>
-                <button
-                  onClick={() => handleQuickFilter('week')}
-                  className="px-4 py-2 bg-orange-50 text-orange-600 hover:bg-orange-100 rounded-xl text-sm font-medium transition-colors"
-                >
-                  Semana
-                </button>
-                <button
-                  onClick={() => handleQuickFilter('month')}
-                  className="px-4 py-2 bg-orange-50 text-orange-600 hover:bg-orange-100 rounded-xl text-sm font-medium transition-colors"
-                >
-                  Mês
-                </button>
-                <button
-                  onClick={() => handleQuickFilter('year')}
-                  className="px-4 py-2 bg-orange-50 text-orange-600 hover:bg-orange-100 rounded-xl text-sm font-medium transition-colors"
-                >
-                  Ano
-                </button>
-                <div className="h-6 w-px bg-gray-200 mx-2 hidden md:block"></div>
-                <input 
-                  type="date" 
-                  className="px-4 py-2 bg-gray-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none text-sm font-medium text-gray-700"
-                  value={historyDateRange.start}
-                  onChange={e => setHistoryDateRange({...historyDateRange, start: e.target.value})}
-                />
-                <span className="text-gray-400">até</span>
-                <input 
-                  type="date" 
-                  className="px-4 py-2 bg-gray-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none text-sm font-medium text-gray-700"
-                  value={historyDateRange.end}
-                  onChange={e => setHistoryDateRange({...historyDateRange, end: e.target.value})}
-                />
-              </div>
+              <DateRangeFilter
+                dateRange={historyDateRange}
+                onChange={setHistoryDateRange}
+                includeYear={true}
+                includeAllTime={true}
+              />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
@@ -1513,8 +1556,29 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
           </div>
 
           <div className="bg-white rounded-3xl border border-orange-100 shadow-sm overflow-hidden">
-            <div className="p-6 border-b border-orange-50">
+            <div className="p-6 border-b border-orange-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <h3 className="font-bold text-gray-900">Histórico de Fechamentos</h3>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { id: 'all', label: 'Todos' },
+                  { id: 'negative', label: 'Com quebra (< 0)' },
+                  { id: 'positive', label: 'Com sobra (> 0)' },
+                  { id: 'zero', label: 'Exato (= 0)' },
+                ].map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setClosureDiffFilter(chip.id as any)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                      closureDiffFilter === chip.id
+                        ? 'bg-orange-600 text-white shadow-sm'
+                        : 'bg-orange-50 text-gray-600 hover:bg-orange-100'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left">
@@ -1532,7 +1596,24 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
                 </tr>
               </thead>
               <tbody className="divide-y divide-orange-50">
-                {sessionsHistory.map((session) => (
+                {(() => {
+                  const filteredClosures = sessionsHistory.filter((session) => {
+                    const diff = Number(session.difference) || 0;
+                    if (closureDiffFilter === 'negative') return diff < 0;
+                    if (closureDiffFilter === 'positive') return diff > 0;
+                    if (closureDiffFilter === 'zero') return diff === 0;
+                    return true;
+                  });
+                  if (filteredClosures.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={9} className="px-6 py-12 text-center text-gray-400">
+                          Nenhum histórico de fechamento encontrado.
+                        </td>
+                      </tr>
+                    );
+                  }
+                  return filteredClosures.map((session) => (
                   <tr key={session.id} className="hover:bg-orange-50/30 transition-colors">
                     <td className="px-6 py-4 text-sm font-medium text-gray-900">
                       {safeFormatDate(session.opened_at, "dd/MM/yyyy HH:mm")}
@@ -1586,14 +1667,8 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
                       </div>
                     </td>
                   </tr>
-                ))}
-                {sessionsHistory.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="px-6 py-12 text-center text-gray-400">
-                      Nenhum histórico de fechamento encontrado.
-                    </td>
-                  </tr>
-                )}
+                  ));
+                })()}
               </tbody>
             </table>
           </div>

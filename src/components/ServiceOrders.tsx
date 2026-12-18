@@ -24,12 +24,14 @@ import {
   X,
   LayoutGrid,
   List,
-  FileText
+  FileText,
+  Filter
 } from 'lucide-react';
 import { supabase } from '../supabase';
 import { ServiceOrder, Customer } from '../types';
 import { formatCurrency, formatDate, formatCurrencyInput, parseCurrencyInput } from '../utils/format';
 import { fetchAddressByCep } from '../utils/cep';
+import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, parseISO } from 'date-fns';
 import { jsPDF } from 'jspdf';
 import 'jspdf-autotable';
 
@@ -50,6 +52,17 @@ export default function ServiceOrders({ user, isActive = true }: { user: any, is
   const [printWarrantyAfterDelivery, setPrintWarrantyAfterDelivery] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
+  const [showFilters, setShowFilters] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'all' | ServiceOrder['status']>('all');
+  const [technicianFilter, setTechnicianFilter] = useState('all');
+  const [periodFilter, setPeriodFilter] = useState<'all' | 'today' | 'week' | 'month' | 'custom'>('all');
+  const [customDateRange, setCustomDateRange] = useState({
+    start: format(startOfMonth(new Date()), 'yyyy-MM-dd'),
+    end: format(new Date(), 'yyyy-MM-dd')
+  });
+  const [minValue, setMinValue] = useState('');
+  const [maxValue, setMaxValue] = useState('');
+  const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'value_desc' | 'value_asc'>('date_desc');
 
   const [editingOrder, setEditingOrder] = useState<ServiceOrder | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -168,8 +181,7 @@ export default function ServiceOrders({ user, isActive = true }: { user: any, is
       .from('service_orders')
       .select('*')
       .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-      .limit(100);
+      .order('created_at', { ascending: false });
     
     if (error) {
       console.error('Error fetching orders:', error);
@@ -884,10 +896,90 @@ export default function ServiceOrders({ user, isActive = true }: { user: any, is
     );
   };
 
-  const filteredOrders = orders.filter(o => 
-    o.customerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    o.device.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const activeFiltersCount = [
+    statusFilter !== 'all',
+    technicianFilter !== 'all',
+    periodFilter !== 'all',
+    minValue !== '',
+    maxValue !== '',
+    sortBy !== 'date_desc',
+  ].filter(Boolean).length;
+
+  const resetFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+    setTechnicianFilter('all');
+    setPeriodFilter('all');
+    setMinValue('');
+    setMaxValue('');
+    setSortBy('date_desc');
+  };
+
+  const filteredOrders = React.useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const min = minValue !== '' ? Number(minValue.replace(',', '.')) : null;
+    const max = maxValue !== '' ? Number(maxValue.replace(',', '.')) : null;
+    const now = new Date();
+
+    let periodStart: Date | null = null;
+    let periodEnd: Date | null = null;
+    if (periodFilter === 'today') {
+      periodStart = startOfDay(now);
+      periodEnd = endOfDay(now);
+    } else if (periodFilter === 'week') {
+      periodStart = startOfWeek(now, { weekStartsOn: 0 });
+      periodEnd = endOfWeek(now, { weekStartsOn: 0 });
+    } else if (periodFilter === 'month') {
+      periodStart = startOfMonth(now);
+      periodEnd = endOfMonth(now);
+    } else if (periodFilter === 'custom') {
+      periodStart = startOfDay(parseISO(customDateRange.start));
+      periodEnd = endOfDay(parseISO(customDateRange.end));
+    }
+
+    const list = orders.filter((o: any) => {
+      const matchesSearch =
+        !term ||
+        (o.customerName && o.customerName.toLowerCase().includes(term)) ||
+        (o.device && o.device.toLowerCase().includes(term)) ||
+        (o.problem && o.problem.toLowerCase().includes(term)) ||
+        (o.customerPhone && o.customerPhone.toLowerCase().includes(term)) ||
+        (o.technicianName && o.technicianName.toLowerCase().includes(term)) ||
+        (o.id && o.id.toLowerCase().includes(term));
+
+      const matchesStatus = statusFilter === 'all' || o.status === statusFilter;
+
+      const matchesTech =
+        technicianFilter === 'all' ||
+        (technicianFilter === 'unassigned' ? !o.technicianId : o.technicianId === technicianFilter);
+
+      let matchesPeriod = true;
+      if (periodStart && periodEnd && o.createdAt) {
+        const created = new Date(o.createdAt);
+        matchesPeriod = created >= periodStart && created <= periodEnd;
+      }
+
+      const val = Number(o.totalValue) || 0;
+      const matchesMin = min === null || isNaN(min) || val >= min;
+      const matchesMax = max === null || isNaN(max) || val <= max;
+
+      return matchesSearch && matchesStatus && matchesTech && matchesPeriod && matchesMin && matchesMax;
+    });
+
+    return [...list].sort((a: any, b: any) => {
+      switch (sortBy) {
+        case 'date_asc':
+          return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        case 'value_desc':
+          return (Number(b.totalValue) || 0) - (Number(a.totalValue) || 0);
+        case 'value_asc':
+          return (Number(a.totalValue) || 0) - (Number(b.totalValue) || 0);
+        case 'date_desc':
+        default:
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }
+    });
+  }, [orders, searchTerm, statusFilter, technicianFilter, periodFilter, customDateRange, minValue, maxValue, sortBy]);
 
   const exportToPDF = () => {
     const doc = new jsPDF();
@@ -1012,37 +1104,188 @@ export default function ServiceOrders({ user, isActive = true }: { user: any, is
         </div>
       </header>
 
-      <div className="flex gap-4 overflow-x-auto pb-2">
-        <div className="bg-white p-4 rounded-2xl border border-orange-100 min-w-[200px] flex-1">
-          <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Pendentes</p>
-          <p className="text-2xl font-bold text-yellow-600">{orders.filter(o => o.status === 'pending').length}</p>
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        {[
+          { id: 'all', label: 'Todas', count: orders.length, color: 'text-gray-900', activeRing: 'ring-2 ring-gray-900 bg-gray-50' },
+          { id: 'pending', label: 'Pendentes', count: orders.filter(o => o.status === 'pending').length, color: 'text-yellow-600', activeRing: 'ring-2 ring-yellow-500 bg-yellow-50/50' },
+          { id: 'in-progress', label: 'Em Reparo', count: orders.filter(o => o.status === 'in-progress').length, color: 'text-blue-600', activeRing: 'ring-2 ring-blue-500 bg-blue-50/50' },
+          { id: 'completed', label: 'Prontos', count: orders.filter(o => o.status === 'completed').length, color: 'text-green-600', activeRing: 'ring-2 ring-green-500 bg-green-50/50' },
+          { id: 'delivered', label: 'Entregues', count: orders.filter(o => o.status === 'delivered').length, color: 'text-purple-600', activeRing: 'ring-2 ring-purple-500 bg-purple-50/50' },
+        ].map((card) => (
+          <button
+            key={card.id}
+            type="button"
+            onClick={() => setStatusFilter(statusFilter === card.id ? 'all' : (card.id as any))}
+            className={`text-left bg-white p-4 rounded-2xl border border-orange-100 transition-all hover:shadow-md ${
+              statusFilter === card.id ? card.activeRing : ''
+            }`}
+          >
+            <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">{card.label}</p>
+            <p className={`text-2xl font-bold ${card.color}`}>{card.count}</p>
+          </button>
+        ))}
+      </div>
+
+      <div className="bg-white rounded-2xl shadow-sm border border-orange-100 p-4 space-y-4">
+        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
+            <input 
+              type="text" 
+              placeholder="Buscar por cliente, aparelho, defeito, telefone, técnico ou nº da OS..." 
+              className="w-full pl-10 pr-10 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowFilters(!showFilters)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl font-semibold text-sm border transition-all ${
+                showFilters || activeFiltersCount > 0
+                  ? 'bg-orange-100 text-orange-700 border-orange-200'
+                  : 'bg-white text-gray-600 border-gray-200 hover:bg-orange-50'
+              }`}
+            >
+              <Filter className="w-4 h-4" />
+              Filtros
+              {activeFiltersCount > 0 && (
+                <span className="bg-orange-600 text-white text-xs font-bold px-2 py-0.5 rounded-full">
+                  {activeFiltersCount}
+                </span>
+              )}
+            </button>
+            {(activeFiltersCount > 0 || searchTerm) && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="px-3 py-2 text-xs font-bold text-gray-500 hover:text-orange-600 hover:bg-orange-50 rounded-xl"
+              >
+                Limpar
+              </button>
+            )}
+          </div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-orange-100 min-w-[200px] flex-1">
-          <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Em Reparo</p>
-          <p className="text-2xl font-bold text-blue-600">{orders.filter(o => o.status === 'in-progress').length}</p>
-        </div>
-        <div className="bg-white p-4 rounded-2xl border border-orange-100 min-w-[200px] flex-1">
-          <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Prontos</p>
-          <p className="text-2xl font-bold text-green-600">{orders.filter(o => o.status === 'completed').length}</p>
-        </div>
+
+        {showFilters && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-3 border-t border-orange-50">
+            <div>
+              <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Status</label>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as any)}
+                className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+              >
+                <option value="all">Todos os status</option>
+                <option value="pending">Pendente</option>
+                <option value="in-progress">Em Reparo</option>
+                <option value="completed">Pronto</option>
+                <option value="delivered">Entregue</option>
+                <option value="cancelled">Cancelado</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Técnico</label>
+              <select
+                value={technicianFilter}
+                onChange={(e) => setTechnicianFilter(e.target.value)}
+                className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+              >
+                <option value="all">Todos os técnicos</option>
+                <option value="unassigned">Sem técnico</option>
+                {technicians.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Período</label>
+              <select
+                value={periodFilter}
+                onChange={(e) => setPeriodFilter(e.target.value as any)}
+                className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+              >
+                <option value="all">Qualquer data</option>
+                <option value="today">Hoje</option>
+                <option value="week">Esta semana</option>
+                <option value="month">Este mês</option>
+                <option value="custom">Personalizado</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Valor (Mín – Máx)</label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="Mín"
+                  value={minValue}
+                  onChange={(e) => setMinValue(e.target.value)}
+                  className="w-1/2 px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="Máx"
+                  value={maxValue}
+                  onChange={(e) => setMaxValue(e.target.value)}
+                  className="w-1/2 px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Ordenar por</label>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                className="w-full px-3 py-2 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500"
+              >
+                <option value="date_desc">Mais recentes</option>
+                <option value="date_asc">Mais antigas</option>
+                <option value="value_desc">Maior valor</option>
+                <option value="value_asc">Menor valor</option>
+              </select>
+            </div>
+            {periodFilter === 'custom' && (
+              <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center gap-3 pt-2">
+                <span className="text-xs font-bold text-gray-500 uppercase">De:</span>
+                <input
+                  type="date"
+                  value={customDateRange.start}
+                  onChange={(e) => setCustomDateRange(prev => ({ ...prev, start: e.target.value }))}
+                  className="px-3 py-1.5 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none"
+                />
+                <span className="text-xs font-bold text-gray-500 uppercase">Até:</span>
+                <input
+                  type="date"
+                  value={customDateRange.end}
+                  onChange={(e) => setCustomDateRange(prev => ({ ...prev, end: e.target.value }))}
+                  className="px-3 py-1.5 bg-orange-50 rounded-xl text-sm font-medium text-gray-700 outline-none"
+                />
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {viewMode === 'list' ? (
         <div className="bg-white rounded-2xl shadow-sm border border-orange-100 overflow-hidden">
-          <div className="p-4 border-b border-orange-50">
-            <div className="relative max-w-md">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-              <input 
-                type="text" 
-                placeholder="Buscar por cliente ou aparelho..." 
-                className="w-full pl-10 pr-4 py-2 bg-orange-50 border-none rounded-xl focus:ring-2 focus:ring-orange-500 outline-none"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </div>
-          </div>
-
           <div className="divide-y divide-gray-100">
+            {filteredOrders.length === 0 && (
+              <div className="p-12 text-center text-gray-400 font-medium">
+                Nenhuma Ordem de Serviço encontrada com os filtros atuais.
+              </div>
+            )}
             {filteredOrders.map((order) => (
               <div key={order.id} className={`p-6 transition-colors ${getRowBackground(order.status)}`}>
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1198,16 +1441,6 @@ export default function ServiceOrders({ user, isActive = true }: { user: any, is
         </div>
       ) : (
         <div className="flex flex-col">
-          <div className="mb-4 relative max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input 
-              type="text" 
-              placeholder="Buscar por cliente ou aparelho..." 
-              className="w-full pl-10 pr-4 py-2 bg-white border border-orange-100 rounded-xl focus:ring-2 focus:ring-orange-500 outline-none shadow-sm"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
           <div className="flex gap-4 overflow-x-auto pb-4 items-start">
             {['pending', 'in-progress', 'completed'].map((status) => (
               <div key={status} className="bg-gray-50 rounded-2xl p-4 min-w-[300px] max-w-[300px] border border-gray-200 flex-shrink-0">

@@ -19,10 +19,8 @@ export default function POS({ user, onNavigate, isActive }: { user: any, onNavig
   const [cart, setCart] = useState<SaleItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (searchTerm.trim() !== '') setSelectedCategory(null);
-  }, [searchTerm]);
+  const [onlyInStock, setOnlyInStock] = useState(false);
+  const [sortBy, setSortBy] = useState<'name_asc' | 'price_asc' | 'price_desc' | 'stock_desc'>('name_asc');
   
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'credit_card' | 'debit_card' | 'pix'>('cash');
   const [discount, setDiscount] = useState<number>(0);
@@ -245,12 +243,34 @@ export default function POS({ user, onNavigate, isActive }: { user: any, onNavig
   }, [cart, isProcessing, activeSession, paymentMethod, handleAddPayment, confirmCheckout, remainingAmount, selectedPaymentIndex, PAYMENT_METHODS, showSuccess]);
 
   const filteredProducts = React.useMemo(() => {
-    if (searchTerm.trim() !== '') {
-      const term = searchTerm.toLowerCase();
-      return products.filter(p => p.name.toLowerCase().includes(term) || p.category.toLowerCase().includes(term) || (p.barcode && p.barcode.toLowerCase().includes(term)));
-    }
-    return products.filter(p => !selectedCategory || p.category === selectedCategory);
-  }, [products, searchTerm, selectedCategory]);
+    const term = searchTerm.trim().toLowerCase();
+    const list = products.filter(p => {
+      const matchesCategory = !selectedCategory || p.category === selectedCategory;
+      const matchesStock = !onlyInStock || (Number(p.stock) || 0) > 0;
+      const matchesSearch =
+        !term ||
+        (p.name && p.name.toLowerCase().includes(term)) ||
+        (p.category && p.category.toLowerCase().includes(term)) ||
+        (p.description && p.description.toLowerCase().includes(term)) ||
+        (p.barcode && p.barcode.toLowerCase().includes(term));
+
+      return matchesCategory && matchesStock && matchesSearch;
+    });
+
+    return [...list].sort((a, b) => {
+      switch (sortBy) {
+        case 'price_asc':
+          return (Number(a.price) || 0) - (Number(b.price) || 0);
+        case 'price_desc':
+          return (Number(b.price) || 0) - (Number(a.price) || 0);
+        case 'stock_desc':
+          return (Number(b.stock) || 0) - (Number(a.stock) || 0);
+        case 'name_asc':
+        default:
+          return (a.name || '').localeCompare(b.name || '');
+      }
+    });
+  }, [products, searchTerm, selectedCategory, onlyInStock, sortBy]);
 
   const printReceipt = (sale: any) => {
     const doc = new jsPDF({ unit: 'mm', format: [80, 200] });
@@ -361,12 +381,12 @@ export default function POS({ user, onNavigate, isActive }: { user: any, onNavig
             </div>
           </div>
 
-          <div className="flex gap-4 items-center">
+          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
             <div className="relative flex-1 group">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5 group-focus-within:text-orange-500 transition-colors" />
               <input 
                 ref={searchInputRef} type="text" placeholder="Buscar por nome, código ou categoria..." 
-                className="w-full pl-12 pr-4 py-4 bg-white/80 border-2 border-transparent focus:border-orange-500 rounded-2xl shadow-sm outline-none transition-all text-gray-700 font-medium placeholder-gray-400 focus:bg-white"
+                className="w-full pl-12 pr-10 py-4 bg-white/80 border-2 border-transparent focus:border-orange-500 rounded-2xl shadow-sm outline-none transition-all text-gray-700 font-medium placeholder-gray-400 focus:bg-white"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 onKeyDown={(e) => {
@@ -376,13 +396,44 @@ export default function POS({ user, onNavigate, isActive }: { user: any, onNavig
                   }
                 }}
               />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  title="Limpar busca"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
+            <button
+              type="button"
+              onClick={() => setOnlyInStock(!onlyInStock)}
+              className={`px-4 py-3.5 rounded-2xl text-xs font-bold whitespace-nowrap transition-all border ${
+                onlyInStock
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                  : 'bg-white/80 text-gray-600 border-gray-200 hover:bg-white'
+              }`}
+            >
+              Somente disponíveis
+            </button>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="px-4 py-3.5 rounded-2xl text-xs font-bold bg-white/80 border border-gray-200 text-gray-700 outline-none focus:border-orange-500"
+            >
+              <option value="name_asc">Ordem: A–Z</option>
+              <option value="price_asc">Menor preço</option>
+              <option value="price_desc">Maior preço</option>
+              <option value="stock_desc">Maior estoque</option>
+            </select>
           </div>
 
           {/* Categories */}
           <div className="flex flex-wrap gap-2 pb-2">
             <button
-              onClick={() => { setSelectedCategory(null); setSearchTerm(''); }}
+              onClick={() => setSelectedCategory(null)}
               className={`px-5 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition-all shadow-sm flex items-center gap-2 ${
                 selectedCategory === null 
                   ? 'bg-gray-900 text-white shadow-gray-900/20' 
@@ -393,7 +444,7 @@ export default function POS({ user, onNavigate, isActive }: { user: any, onNavig
             </button>
             {categories.map((cat) => (
               <button
-                key={cat.id} onClick={() => { setSelectedCategory(cat.name); setSearchTerm(''); }}
+                key={cat.id} onClick={() => setSelectedCategory(cat.name)}
                 className={`px-5 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition-all shadow-sm ${
                   selectedCategory === cat.name 
                     ? 'bg-gray-900 text-white shadow-gray-900/20' 
