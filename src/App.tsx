@@ -454,7 +454,7 @@ export default function App() {
             <POS user={user} onNavigate={setActiveTab} isActive={activeTab === 'pos'} />
           </div>
           <div className={cn(activeTab !== 'sales' && "hidden")}>
-            <SalesHistory user={user} onNavigate={setActiveTab} />
+            <SalesHistory user={user} onNavigate={setActiveTab} isActive={activeTab === 'sales'} />
           </div>
           <div className={cn(activeTab !== 'cashier' && "hidden")}>
             <Cashier user={user} isActive={activeTab === 'cashier'} />

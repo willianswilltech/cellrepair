@@ -107,7 +107,7 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
   const [txSearch, setTxSearch] = useState('');
   const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'sale' | 'order' | 'suprimento' | 'sangria'>('all');
   const [txPaymentFilter, setTxPaymentFilter] = useState<'all' | 'cash' | 'pix' | 'credit_card' | 'debit_card' | 'multiple'>('all');
-  const [showAllTransactions, setShowAllTransactions] = useState(false);
+  const [showAllTransactions, setShowAllTransactions] = useState(true);
   const [closureDiffFilter, setClosureDiffFilter] = useState<'all' | 'negative' | 'positive' | 'zero'>('all');
   
   const [dateRange, setDateRange] = useState({
@@ -147,17 +147,17 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
 
     const salesChannel = supabase
       .channel('cashier_sales')
-      .on('postgres_changes', { event: '*', table: 'sales' }, () => setRefreshTrigger(prev => prev + 1))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'sales' }, () => setRefreshTrigger(prev => prev + 1))
       .subscribe();
 
     const ordersChannel = supabase
       .channel('cashier_orders')
-      .on('postgres_changes', { event: '*', table: 'service_orders' }, () => setRefreshTrigger(prev => prev + 1))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'service_orders' }, () => setRefreshTrigger(prev => prev + 1))
       .subscribe();
 
     const sessionChannel = supabase
       .channel('cashier_sessions')
-      .on('postgres_changes', { event: '*', table: 'cashier_sessions' }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'cashier_sessions' }, () => {
         checkActiveSession();
         fetchSessionsHistory();
       })
@@ -165,14 +165,14 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
 
     const movementChannel = supabase
       .channel('cashier_movements')
-      .on('postgres_changes', { event: '*', table: 'cashier_movements' }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'cashier_movements' }, () => {
         if (activeSessionRef.current) fetchMovements(activeSessionRef.current.id);
       })
       .subscribe();
 
     const expensesChannel = supabase
       .channel('cashier_expenses')
-      .on('postgres_changes', { event: '*', table: 'expenses' }, () => setRefreshTrigger(prev => prev + 1))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses' }, () => setRefreshTrigger(prev => prev + 1))
       .subscribe();
 
     return () => {
@@ -233,8 +233,8 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
 
   const fetchSessionsHistory = async () => {
     try {
-      const start = historyDateRange.start + 'T00:00:00';
-      const end = historyDateRange.end + 'T23:59:59';
+      const start = startOfDay(parseISO(historyDateRange.start)).toISOString();
+      const end = endOfDay(parseISO(historyDateRange.end)).toISOString();
 
       const [sessionsRes, salesRes, ordersRes, productsRes] = await Promise.all([
         supabase.from('cashier_sessions')
@@ -414,14 +414,14 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
     setLoading(true);
     setError(null);
     try {
-      // Filtrar no banco de dados pelo período selecionado
-      let start = dateRange.start + 'T00:00:00';
-      let end = dateRange.end + 'T23:59:59';
+      // Filtrar no banco de dados pelo período selecionado (horário local convertido para UTC ISO)
+      let start = startOfDay(parseISO(dateRange.start)).toISOString();
+      let end = endOfDay(parseISO(dateRange.end)).toISOString();
 
       // Se houver sessão ativa, garantir que buscamos desde a abertura dela
       if (activeSessionRef.current) {
         const sessionStart = activeSessionRef.current.opened_at;
-        if (sessionStart < start) {
+        if (sessionStart && new Date(sessionStart).getTime() < new Date(start).getTime()) {
           start = sessionStart;
         }
       }
@@ -800,19 +800,22 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
   }, { suprimento: 0, sangria: 0 });
 
   // Filter data by date
+  const rangeStart = startOfDay(parseISO(dateRange.start));
+  const rangeEnd = endOfDay(parseISO(dateRange.end));
+
   const filteredSales = sales.filter(sale => {
     const date = parseISO(sale.createdAt);
     return isWithinInterval(date, {
-      start: parseISO(dateRange.start),
-      end: parseISO(dateRange.end + 'T23:59:59')
+      start: rangeStart,
+      end: rangeEnd
     });
   });
 
   const filteredOrders = serviceOrders.filter(order => {
     const date = parseISO(order.updatedAt || order.createdAt);
     return isWithinInterval(date, {
-      start: parseISO(dateRange.start),
-      end: parseISO(dateRange.end + 'T23:59:59')
+      start: rangeStart,
+      end: rangeEnd
     });
   });
 
@@ -829,8 +832,8 @@ export default function Cashier({ user, isActive = true }: { user: any, isActive
   const filteredMovements = movements.filter(m => {
     const date = parseISO(m.created_at);
     return isWithinInterval(date, {
-      start: parseISO(dateRange.start),
-      end: parseISO(dateRange.end + 'T23:59:59')
+      start: rangeStart,
+      end: rangeEnd
     });
   });
 

@@ -15,7 +15,8 @@ import {
   DollarSign,
   X,
   Printer,
-  Filter
+  Filter,
+  RefreshCw
 } from 'lucide-react';
 import { supabase } from '../supabase';
 import { formatCurrency, formatDate, formatDateOnly, getPaymentMethodLabel } from '../utils/format';
@@ -24,7 +25,7 @@ import { jsPDF } from 'jspdf';
 import 'jspdf-autotable';
 import { format, startOfDay, endOfDay, parseISO } from 'date-fns';
 
-export default function SalesHistory({ user, onNavigate }: { user: any, onNavigate?: (tab: string) => void }) {
+export default function SalesHistory({ user, onNavigate, isActive = true }: { user: any, onNavigate?: (tab: string) => void, isActive?: boolean }) {
   const [isLoading, setIsLoading] = useState(true);
   const [sales, setSales] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -76,6 +77,53 @@ export default function SalesHistory({ user, onNavigate }: { user: any, onNaviga
     };
   }, [isDeleteModalOpen, isEditModalOpen]);
 
+  const fetchSales = React.useCallback(async () => {
+    const start = startOfDay(parseISO(dateRange.start)).toISOString();
+    const end = endOfDay(parseISO(dateRange.end)).toISOString();
+
+    const pageSize = 1000;
+    let allRows: any[] = [];
+    let from = 0;
+
+    while (true) {
+      const { data, error } = await supabase
+        .from('sales')
+        .select('*')
+        .eq('user_id', user.id)
+        .gte('created_at', start)
+        .lte('created_at', end)
+        .order('created_at', { ascending: false })
+        .range(from, from + pageSize - 1);
+
+      if (error) {
+        console.error('Error fetching sales:', error);
+        return;
+      }
+
+      const batch = data || [];
+      allRows = allRows.concat(batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+
+    const mappedSales = allRows.map((s: any) => {
+      const metadata = Array.isArray(s.items) ? s.items.find((i: any) => i.productId === 'METADATA') : null;
+      return {
+        ...s,
+        discount: metadata ? metadata.discount : (s.discount || 0),
+        addition: metadata ? metadata.addition : (s.addition || 0),
+        payments: metadata ? metadata.payments : (s.payments || []),
+        items: Array.isArray(s.items) ? s.items.filter((i: any) => i.productId !== 'METADATA') : s.items
+      };
+    });
+    setSales(mappedSales);
+  }, [dateRange.start, dateRange.end, user.id]);
+
+  const fetchSalesRef = React.useRef(fetchSales);
+  useEffect(() => {
+    fetchSalesRef.current = fetchSales;
+  }, [fetchSales]);
+
   useEffect(() => {
     const init = async () => {
       setIsLoading(true);
@@ -83,47 +131,26 @@ export default function SalesHistory({ user, onNavigate }: { user: any, onNaviga
       setIsLoading(false);
     };
     init();
+  }, [fetchSales]);
 
+  useEffect(() => {
+    if (isActive) {
+      fetchSales();
+    }
+  }, [isActive, fetchSales]);
+
+  useEffect(() => {
     const channel = supabase
       .channel('sales_changes')
-      .on('postgres_changes', { event: '*', table: 'sales' }, () => {
-        fetchSales();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'sales' }, () => {
+        fetchSalesRef.current();
       })
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [dateRange]);
-
-  const fetchSales = async () => {
-    const start = startOfDay(parseISO(dateRange.start)).toISOString();
-    const end = endOfDay(parseISO(dateRange.end)).toISOString();
-
-    const { data, error } = await supabase
-      .from('sales')
-      .select('*')
-      .eq('user_id', user.id)
-      .gte('created_at', start)
-      .lte('created_at', end)
-      .order('created_at', { ascending: false });
-    
-    if (error) {
-      console.error('Error fetching sales:', error);
-    } else {
-      const mappedSales = (data || []).map((s: any) => {
-        const metadata = Array.isArray(s.items) ? s.items.find((i: any) => i.productId === 'METADATA') : null;
-        return {
-          ...s,
-          discount: metadata ? metadata.discount : (s.discount || 0),
-          addition: metadata ? metadata.addition : (s.addition || 0),
-          payments: metadata ? metadata.payments : (s.payments || []),
-          items: Array.isArray(s.items) ? s.items.filter((i: any) => i.productId !== 'METADATA') : s.items
-        };
-      });
-      setSales(mappedSales);
-    }
-  };
+  }, []);
 
   const handleDelete = (id: string) => {
     setSaleToDelete(id);
@@ -386,14 +413,25 @@ export default function SalesHistory({ user, onNavigate }: { user: any, onNaviga
           dateRange={dateRange}
           onChange={setDateRange}
           extraActions={
-            <button
-              onClick={exportToPDF}
-              className="ml-auto px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold rounded-xl transition-colors flex items-center gap-2"
-              title="Exportar para PDF"
-            >
-              <Printer className="w-4 h-4" />
-              Exportar PDF
-            </button>
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={fetchSales}
+                className="px-3 py-2 bg-orange-50 hover:bg-orange-100 text-orange-700 text-sm font-bold rounded-xl transition-colors flex items-center gap-2"
+                title="Atualizar lista de vendas"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Atualizar
+              </button>
+              <button
+                onClick={exportToPDF}
+                className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold rounded-xl transition-colors flex items-center gap-2"
+                title="Exportar para PDF"
+              >
+                <Printer className="w-4 h-4" />
+                Exportar PDF
+              </button>
+            </div>
           }
         />
       </header>
@@ -617,6 +655,13 @@ export default function SalesHistory({ user, onNavigate }: { user: any, onNaviga
                   </td>
                 </tr>
               ))}
+              {filteredSales.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-6 py-12 text-center text-gray-400 font-medium">
+                    Nenhuma venda encontrada para os filtros selecionados.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
